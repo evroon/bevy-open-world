@@ -11,7 +11,7 @@ use crate::{
         TILE_VERTEX_COUNT, get_elevation_local, get_elevation_local_for_chunk,
         spawn_elevation_meshes,
     },
-    lighting::LightMeshes,
+    lighting::{LightMeshes, redundant_airport_polygon},
     material::{MapMaterialHandle, MapMeshHandle},
     mesh::{BuildInstruction, Shape, spawn_stroke_mesh},
     theme::get_way_build_instruction_openfreemap_for_chunk,
@@ -145,11 +145,19 @@ fn overzoom_polygon(polygon: &mut [Point], chunk: &Chunk) -> bool {
     if !(0.0..1.0).contains(&local(anchor.x, x)) || !(0.0..1.0).contains(&local(anchor.y, y)) {
         return false;
     }
-    for point in polygon {
-        point.x = local(point.x, x) - 0.5;
-        point.y = local(point.y, y) - 0.5;
-    }
+    remap_to_chunk(polygon, chunk);
     true
+}
+
+fn remap_to_chunk(polygon: &mut [Point], chunk: &Chunk) {
+    let overzoom = (chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
+    let factor = 1 << overzoom;
+    let x = chunk.x.rem_euclid(factor);
+    let y = chunk.y.rem_euclid(factor);
+    for point in polygon {
+        point.x = (point.x + 0.5) * factor as f32 - x as f32 - 0.5;
+        point.y = (point.y + 0.5) * factor as f32 - y as f32 - 0.5;
+    }
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -193,14 +201,28 @@ pub fn load_chunk(
         let mut computed_buildings: Vec<Mesh> = Vec::new();
         let mut lights = LightMeshes::default();
 
-        for (tags, layer, mut polygon) in mvt {
+        for (tags, layer, source_polygon) in &mvt {
+            let mut light_polygon = source_polygon.clone();
+            remap_to_chunk(&mut light_polygon, &vector_chunk);
+            let overzoom = (vector_chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
+            let source_size = vector_chunk.get_size_in_meters() * (1 << overzoom) as f32;
+            if !redundant_airport_polygon(tags, layer, source_polygon, &mvt, source_size) {
+                lights.path(tags, layer, &light_polygon, &vector_chunk, &heightmap);
+            }
+            if *layer == crate::schema::layer::OMTLayer::Aeroway
+                && tags
+                    .iter()
+                    .any(|tag| tag.key == "class" && tag.val == "apron")
+            {
+                lights.apron(&light_polygon, &vector_chunk, &heightmap);
+            }
+            let mut polygon = source_polygon.clone();
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
                 continue;
             }
-            lights.path(&tags, &layer, &polygon, &vector_chunk, &heightmap);
             for a in get_way_build_instruction_openfreemap_for_chunk(
-                tags,
-                layer,
+                tags.clone(),
+                layer.clone(),
                 polygon,
                 &heightmap,
                 &vector_chunk,
@@ -242,7 +264,7 @@ pub fn load_chunk(
                 }
             }
         }
-        let (lights, windows) = lights.into_meshes();
+        let (lights, windows, floods) = lights.into_meshes();
 
         let mut merged_buildings: Vec<Mesh> = Vec::new();
 
@@ -337,6 +359,27 @@ pub fn load_chunk(
                     .id();
 
                 world.entity_mut(chunk_entity).add_child(l);
+            }
+            for position in floods {
+                let flood = world
+                    .spawn((
+                        PointLight {
+                            color: Color::srgb(1.0, 0.91, 0.75),
+                            intensity: 400_000.0,
+                            range: 130.0,
+                            shadows_enabled: false,
+                            ..default()
+                        },
+                        Transform::from_translation(position),
+                        if lights_visible {
+                            Visibility::Visible
+                        } else {
+                            Visibility::Hidden
+                        },
+                        OSMLight,
+                    ))
+                    .id();
+                world.entity_mut(chunk_entity).add_child(flood);
             }
             if let Some(mesh) = windows {
                 let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);

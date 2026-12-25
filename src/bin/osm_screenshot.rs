@@ -168,7 +168,7 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol] \
+                     [--location monaco|amsterdam|schiphol|lax] \
                      [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night]"
                 );
                 process::exit(0);
@@ -218,6 +218,7 @@ fn parse_args() -> Result<Options, String> {
         "monaco" => Location::Monaco,
         "amsterdam" => Location::Amsterdam,
         "schiphol" => Location::Schiphol,
+        "lax" => Location::LosAngeles,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     let output = output.unwrap_or_else(|| match scene {
@@ -342,6 +343,11 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<Night
             Vec3::new(-2_000.0, 0.0, -950.0),
             Vec3::new(0.0, 2_250.0, 650.0),
             overview(11_500.0),
+        ),
+        Location::LosAngeles => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 1_500.0, 350.0),
+            overview(1_750.0),
         ),
         Location::Monaco => (
             Vec3::ZERO,

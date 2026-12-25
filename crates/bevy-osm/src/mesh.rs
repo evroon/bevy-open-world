@@ -106,6 +106,9 @@ pub enum LightColor {
     TaxiwayCenter,
     TaxiwayEdge,
     Jetway,
+    Threshold,
+    ApproachRed,
+    Apron,
 }
 
 pub struct LightInstruction {

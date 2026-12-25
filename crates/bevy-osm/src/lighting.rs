@@ -8,7 +8,7 @@ use lyon::math::Point;
 
 use crate::{
     chunk::Chunk, load_data::get_elevation_for_chunk, mesh::LightColor, schema::layer::OMTLayer,
-    tag::Tag,
+    tag::Tag, vector::PolygonInstruction,
 };
 
 #[derive(Default)]
@@ -41,6 +41,7 @@ impl LightMesh {
 pub(crate) struct LightMeshes {
     surfaces: HashMap<LightColor, LightMesh>,
     windows: LightMesh,
+    floods: Vec<Vec3>,
 }
 
 impl LightMeshes {
@@ -64,7 +65,17 @@ impl LightMeshes {
             return;
         };
         let size = chunk.get_size_in_meters();
-        let radius = Vec2::splat(4.0) / size;
+        let radius_m = match color {
+            LightColor::RunwayCenter
+            | LightColor::RunwayEdge
+            | LightColor::TaxiwayCenter
+            | LightColor::TaxiwayEdge
+            | LightColor::Threshold
+            | LightColor::Approach
+            | LightColor::ApproachRed => 1.2,
+            _ => 4.0,
+        };
+        let radius = Vec2::splat(radius_m) / size;
         let y = height + 1.5;
         let center = Vec3::new(point.x, y, point.y);
         let x = Vec3::X * radius.x;
@@ -165,8 +176,10 @@ impl LightMeshes {
                 (path[0], path[1]),
                 (path[path.len() - 1], path[path.len() - 2]),
             ] {
-                // Tile-clipped ends are not runway thresholds.
-                if end.abs().max_element() >= 0.48 {
+                // Only the child containing a genuine source-tile endpoint owns its approach.
+                if end.abs().max_element() >= 0.5
+                    || source_tile_position(end, chunk).abs().max_element() >= 0.48
+                {
                     continue;
                 }
                 let direction = ((end - next) * size).normalize_or_zero();
@@ -174,28 +187,94 @@ impl LightMeshes {
                     continue;
                 }
                 let perpendicular = Vec2::new(-direction.y, direction.x);
+                for across in -7..=7 {
+                    let point = end + perpendicular * (across as f32 * 3.0) / size;
+                    self.approach_light(LightColor::Threshold, point, chunk, heightmap);
+                }
                 for step in 1..=30 {
                     let point = end + direction * (step as f32 * 30.0) / size;
-                    self.add_ground_light(
-                        LightColor::Approach,
-                        point,
-                        point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
-                        chunk,
-                        heightmap,
-                    );
-                    if step == 10 {
-                        for offset in [-12.0, -6.0, 6.0, 12.0] {
-                            let point = point + perpendicular * offset / size;
-                            self.add_ground_light(
+                    for offset in [-3.0, 0.0, 3.0] {
+                        self.approach_light(
+                            LightColor::Approach,
+                            point + perpendicular * offset / size,
+                            chunk,
+                            heightmap,
+                        );
+                    }
+                    if step <= 10 {
+                        for offset in [-18.0, -15.0, 15.0, 18.0] {
+                            self.approach_light(
+                                LightColor::ApproachRed,
+                                point + perpendicular * offset / size,
+                                chunk,
+                                heightmap,
+                            );
+                        }
+                    }
+                    if matches!(step, 5 | 10 | 15) {
+                        for across in -10..=10 {
+                            self.approach_light(
                                 LightColor::Approach,
-                                point,
-                                point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
+                                point + perpendicular * (across as f32 * 3.0) / size,
                                 chunk,
                                 heightmap,
                             );
                         }
                     }
                 }
+                for step in 1..=9 {
+                    let point = end - direction * (step as f32 * 30.0) / size;
+                    for offset in [-12.0, -9.0, -6.0, 6.0, 9.0, 12.0] {
+                        self.approach_light(
+                            LightColor::RunwayCenter,
+                            point + perpendicular * offset / size,
+                            chunk,
+                            heightmap,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn approach_light(&mut self, color: LightColor, point: Vec2, chunk: &Chunk, heightmap: &Image) {
+        self.add_ground_light(
+            color,
+            point,
+            point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
+            chunk,
+            heightmap,
+        );
+    }
+
+    pub(crate) fn apron(&mut self, points: &[Point], chunk: &Chunk, heightmap: &Image) {
+        if points.len() < 4 || points.first() != points.last() {
+            return;
+        }
+        let size = chunk.get_size_in_meters();
+        let min = points
+            .iter()
+            .fold(Vec2::splat(0.5), |v, p| v.min(Vec2::new(p.x, p.y)))
+            .max(Vec2::splat(-0.5));
+        let max = points
+            .iter()
+            .fold(Vec2::splat(-0.5), |v, p| v.max(Vec2::new(p.x, p.y)))
+            .min(Vec2::splat(0.5));
+        let start = ((min + 0.5) * size / 160.0).ceil().as_ivec2();
+        let end = ((max + 0.5) * size / 160.0).floor().as_ivec2();
+        for x in start.x..=end.x {
+            for y in start.y..=end.y {
+                let point = Vec2::new(x as f32, y as f32) * 160.0 / size - 0.5;
+                if point.abs().max_element() >= 0.5 || !inside_polygon(point, points) {
+                    continue;
+                }
+                let Some(height) =
+                    get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)
+                else {
+                    continue;
+                };
+                self.ground_light(LightColor::Apron, point, chunk, heightmap);
+                self.floods.push(Vec3::new(point.x, height + 20.0, point.y));
             }
         }
     }
@@ -239,15 +318,95 @@ impl LightMeshes {
         }
     }
 
-    pub(crate) fn into_meshes(self) -> (Vec<(LightColor, Mesh)>, Option<Mesh>) {
+    pub(crate) fn into_meshes(self) -> (Vec<(LightColor, Mesh)>, Option<Mesh>, Vec<Vec3>) {
         let windows = (!self.windows.positions.is_empty()).then(|| self.windows.into_mesh());
         let surfaces = self
             .surfaces
             .into_iter()
             .map(|(color, mesh)| (color, mesh.into_mesh()))
             .collect();
-        (surfaces, windows)
+        (surfaces, windows, self.floods)
     }
+}
+
+fn inside_polygon(point: Vec2, points: &[Point]) -> bool {
+    points.windows(2).fold(false, |inside, edge| {
+        let a = Vec2::new(edge[0].x, edge[0].y);
+        let b = Vec2::new(edge[1].x, edge[1].y);
+        if (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+        {
+            !inside
+        } else {
+            inside
+        }
+    })
+}
+
+fn source_tile_position(point: Vec2, chunk: &Chunk) -> Vec2 {
+    let overzoom = (chunk.z as u8).saturating_sub(crate::cache::MAX_VECTOR_TILE_ZOOM);
+    let factor = 1 << overzoom;
+    let index = Vec2::new(
+        chunk.x.rem_euclid(factor) as f32,
+        chunk.y.rem_euclid(factor) as f32,
+    );
+    (point + 0.5 + index) / factor as f32 - 0.5
+}
+
+pub(crate) fn redundant_airport_polygon(
+    tags: &[Tag],
+    layer: &OMTLayer,
+    points: &[Point],
+    features: &[PolygonInstruction],
+    size: Vec2,
+) -> bool {
+    if *layer != OMTLayer::Aeroway || points.len() < 4 || points.first() != points.last() {
+        return false;
+    }
+    let Some(class) = tags
+        .iter()
+        .find(|tag| tag.key == "class")
+        .map(|tag| tag.val.as_str())
+    else {
+        return false;
+    };
+    if !matches!(class, "runway" | "taxiway") {
+        return false;
+    }
+    if points
+        .iter()
+        .any(|point| point.x.abs().max(point.y.abs()) >= 0.48)
+    {
+        return true;
+    }
+    let axis = airport_centerline(points, size);
+    if axis.len() < 2 {
+        return true;
+    }
+    let center = (axis[0] + axis[1]) * 0.5 * size;
+    let direction = ((axis[1] - axis[0]) * size).normalize_or_zero();
+    features.iter().any(|(other_tags, other_layer, other)| {
+        if *other_layer != OMTLayer::Aeroway
+            || other.len() < 2
+            || other.first() == other.last()
+            || !other_tags
+                .iter()
+                .any(|tag| tag.key == "class" && tag.val == class)
+        {
+            return false;
+        }
+        other.windows(2).any(|segment| {
+            let a = Vec2::new(segment[0].x, segment[0].y) * size;
+            let b = Vec2::new(segment[1].x, segment[1].y) * size;
+            let d = b - a;
+            let length_sq = d.length_squared();
+            if length_sq <= f32::EPSILON || direction.dot(d.normalize()).abs() < 0.95 {
+                return false;
+            }
+            let t = ((center - a).dot(d) / length_sq).clamp(0.0, 1.0);
+            (center - (a + d * t)).length() < 35.0
+        })
+    })
 }
 
 fn is_surface_lit(tags: &[Tag]) -> bool {
@@ -312,6 +471,60 @@ fn sample_path(path: &[Vec2], size: Vec2, spacing: f32, mut emit: impl FnMut(Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn class(value: &str) -> Vec<Tag> {
+        vec![Tag {
+            key: "class".into(),
+            val: value.into(),
+        }]
+    }
+
+    #[test]
+    fn runway_area_is_suppressed_only_when_a_matching_line_covers_it() {
+        let area = vec![
+            Point::new(-0.4, -0.02),
+            Point::new(0.4, -0.02),
+            Point::new(0.4, 0.02),
+            Point::new(-0.4, 0.02),
+            Point::new(-0.4, -0.02),
+        ];
+        let line = vec![Point::new(-0.4, 0.0), Point::new(0.4, 0.0)];
+        let features = vec![(class("runway"), OMTLayer::Aeroway, line)];
+        assert!(redundant_airport_polygon(
+            &class("runway"),
+            &OMTLayer::Aeroway,
+            &area,
+            &features,
+            Vec2::splat(1_000.0)
+        ));
+        assert!(!redundant_airport_polygon(
+            &class("taxiway"),
+            &OMTLayer::Aeroway,
+            &area,
+            &features,
+            Vec2::splat(1_000.0)
+        ));
+        assert!(!redundant_airport_polygon(
+            &class("runway"),
+            &OMTLayer::Aeroway,
+            &area,
+            &[],
+            Vec2::splat(1_000.0)
+        ));
+    }
+
+    #[test]
+    fn apron_test_excludes_points_outside_polygon() {
+        let points = [
+            Point::new(0.0, 0.0),
+            Point::new(1.0, 0.0),
+            Point::new(1.0, 1.0),
+            Point::new(0.0, 1.0),
+            Point::new(0.0, 0.0),
+        ];
+        assert!(inside_polygon(Vec2::splat(0.5), &points));
+        assert!(!inside_polygon(Vec2::new(1.5, 0.5), &points));
+    }
 
     #[test]
     fn samples_at_constant_distance_across_segment_boundaries() {

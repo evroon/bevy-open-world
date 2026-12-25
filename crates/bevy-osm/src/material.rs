@@ -192,6 +192,9 @@ impl FromWorld for MapMaterialHandle {
                     (LightColor::TaxiwayCenter, LinearRgba::rgb(0.15, 5.0, 0.5)),
                     (LightColor::TaxiwayEdge, LinearRgba::rgb(0.1, 0.6, 5.0)),
                     (LightColor::Jetway, LinearRgba::rgb(4.5, 4.0, 3.0)),
+                    (LightColor::Threshold, LinearRgba::rgb(0.2, 8.0, 0.6)),
+                    (LightColor::ApproachRed, LinearRgba::rgb(8.0, 0.2, 0.1)),
+                    (LightColor::Apron, LinearRgba::rgb(18.0, 16.0, 12.0)),
                 ]
                 .into_iter()
                 .map(|(color, emissive)| {

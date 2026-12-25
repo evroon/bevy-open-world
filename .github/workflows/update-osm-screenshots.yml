@@ -84,17 +84,23 @@ jobs:
             --settle-seconds 3 \
             --night
           test -s "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg"
+          xvfb-run -a target/debug/osm-screenshot \
+            --location lax \
+            --output "$RUNNER_TEMP/osm-screenshots/lax-night.jpg" \
+            --settle-seconds 3 \
+            --night
+          test -s "$RUNNER_TEMP/osm-screenshots/lax-night.jpg"
 
       - name: Publish updated screenshots
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night}.jpg .github/screenshots/
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night}.jpg .github/screenshots/
           git rm --ignore-unmatch -- .github/screenshots/monaco.png \
             .github/screenshots/amsterdam.png \
             .github/screenshots/schiphol.png \
             .github/screenshots/schiphol-night.png
-          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night}.jpg
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night}.jpg
           if git diff --cached --quiet; then
             echo "OSM screenshots have not changed"
             exit 0
@@ -121,4 +127,4 @@ jobs:
             --base "$GITHUB_REF_NAME" \
             --head "$branch" \
             --title "Update OSM screenshots" \
-            --body "Regenerate the Monaco, Amsterdam, daytime Schiphol, and nighttime Schiphol OSM screenshots with the scheduled screenshot workflow."
+            --body "Regenerate the Monaco, Amsterdam, Schiphol, and nighttime LAX OSM screenshots with the scheduled screenshot workflow."

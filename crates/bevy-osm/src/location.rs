@@ -5,6 +5,7 @@ use strum_macros::Display;
 pub enum Location {
     Amsterdam,
     London,
+    LosAngeles,
     Monaco,
     NewYork,
     Schiphol,
@@ -15,6 +16,7 @@ impl Location {
         match self {
             Self::Amsterdam => Vec2::new(52.3728, 4.8936),
             Self::London => Vec2::new(51.509865, -0.118092),
+            Self::LosAngeles => Vec2::new(33.9510, -118.4080),
             Self::Monaco => Vec2::new(43.7384, 7.4246),
             Self::NewYork => Vec2::new(40.70869, -73.99446),
             Self::Schiphol => Vec2::new(52.3105, 4.7683),
@@ -24,6 +26,7 @@ impl Location {
         match self {
             Self::Amsterdam => "Amsterdam".into(),
             Self::London => "London".into(),
+            Self::LosAngeles => "Los Angeles International Airport".into(),
             Self::Monaco => "Monaco".into(),
             Self::NewYork => "New York".into(),
             Self::Schiphol => "Schiphol".into(),

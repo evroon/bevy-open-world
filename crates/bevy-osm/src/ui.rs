@@ -86,6 +86,7 @@ fn osm_ui(
             for source in [
                 Location::Amsterdam,
                 Location::London,
+                Location::LosAngeles,
                 Location::Monaco,
                 Location::NewYork,
                 Location::Schiphol,
