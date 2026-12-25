@@ -18,6 +18,104 @@ struct LightMesh {
     indices: Vec<u32>,
 }
 
+#[derive(Component)]
+pub(crate) struct LightDiscVertices(pub Vec<[f32; 3]>);
+
+/// Keep light discs within a useful screen-space size in the current view.
+#[expect(clippy::type_complexity)]
+pub(crate) fn update_light_disc_sizes(
+    camera: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
+    lights: Query<(
+        &Mesh3d,
+        Ref<GlobalTransform>,
+        Ref<LightDiscVertices>,
+        Ref<Visibility>,
+    )>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut previous_view: Local<Option<(Vec3, Quat, f32, f32)>>,
+) {
+    let Some((camera, projection, camera_transform)) = camera.iter().find(|(c, _, _)| c.is_active)
+    else {
+        return;
+    };
+    let Some(viewport) = camera.logical_viewport_size() else {
+        return;
+    };
+    let camera_position = camera_transform.translation();
+    let camera_rotation = camera_transform.rotation();
+    let forward = camera_rotation * -Vec3::Z;
+    let right = camera_rotation * Vec3::X;
+    let up = camera_rotation * Vec3::Y;
+
+    if viewport.y <= 0.0 {
+        return;
+    }
+    let view_scale = match projection {
+        Projection::Perspective(p) => -p.fov,
+        Projection::Orthographic(p) => p.area.height(),
+        Projection::Custom(_) => return,
+    };
+    let view = (camera_position, camera_rotation, viewport.y, view_scale);
+    let camera_changed = previous_view.as_ref() != Some(&view);
+    *previous_view = Some(view);
+    for (mesh_handle, transform, originals, visibility) in &lights {
+        if *visibility == Visibility::Hidden {
+            continue;
+        }
+        if !camera_changed
+            && !transform.is_changed()
+            && !originals.is_added()
+            && !visibility.is_changed()
+        {
+            continue;
+        }
+        let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) else {
+            continue;
+        };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let world_from_local = transform.affine();
+        let local_from_world = world_from_local.inverse();
+        let (original_discs, _) = originals.0.as_chunks::<9>();
+        let (discs, _) = positions.as_chunks_mut::<9>();
+        for (original, vertices) in original_discs.iter().zip(discs) {
+            let center = Vec3::from_array(original[0]);
+            let world_center = world_from_local.transform_point3(center);
+            let original_radius = world_from_local
+                .transform_vector3(Vec3::from_array(original[1]) - center)
+                .length();
+            let depth = (world_center - camera_position).dot(forward).max(0.0);
+            let Some(radius) = light_disc_radius(projection, viewport.y, depth, original_radius)
+            else {
+                continue;
+            };
+            vertices[0] = center.to_array();
+            for (i, vertex) in vertices[1..].iter_mut().enumerate() {
+                let angle = i as f32 * std::f32::consts::TAU / 8.0;
+                let offset = (right * angle.cos() + up * angle.sin()) * radius;
+                *vertex = (center + local_from_world.transform_vector3(offset)).to_array();
+            }
+        }
+    }
+}
+
+fn light_disc_radius(
+    projection: &Projection,
+    viewport_height: f32,
+    depth: f32,
+    original_radius: f32,
+) -> Option<f32> {
+    let world_per_pixel = match projection {
+        Projection::Perspective(p) => 2.0 * depth * (p.fov * 0.5).tan() / viewport_height,
+        Projection::Orthographic(p) => p.area.height() / viewport_height,
+        Projection::Custom(_) => return None,
+    };
+    Some(original_radius.clamp(world_per_pixel * 1.25, world_per_pixel * 3.0))
+}
+
 impl LightMesh {
     fn quad(&mut self, corners: [Vec3; 4], normal: Vec3) {
         let start = self.positions.len() as u32;
@@ -501,6 +599,36 @@ fn sample_path(path: &[Vec2], size: Vec2, spacing: f32, mut emit: impl FnMut(Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distant_lights_keep_a_minimum_screen_radius() {
+        let projection = Projection::Perspective(PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_2,
+            ..default()
+        });
+        assert!((light_disc_radius(&projection, 1000.0, 10.0, 2.0).unwrap() - 0.06).abs() < 0.001);
+        assert_eq!(
+            light_disc_radius(&projection, 1000.0, 500.0, 2.0),
+            Some(2.0)
+        );
+        assert!((light_disc_radius(&projection, 1000.0, 2000.0, 2.0).unwrap() - 5.0).abs() < 0.001);
+        assert!(
+            (light_disc_radius(&projection, 1000.0, 4000.0, 2.0).unwrap() - 10.0).abs() < 0.001
+        );
+    }
+
+    #[test]
+    fn orthographic_lights_depend_on_view_size_not_distance() {
+        let projection = Projection::Orthographic(OrthographicProjection {
+            area: Rect::from_corners(Vec2::ZERO, Vec2::new(1000.0, 4000.0)),
+            ..OrthographicProjection::default_3d()
+        });
+        assert_eq!(light_disc_radius(&projection, 1000.0, 10.0, 2.0), Some(5.0));
+        assert_eq!(
+            light_disc_radius(&projection, 1000.0, 9000.0, 2.0),
+            Some(5.0)
+        );
+    }
 
     fn class(value: &str) -> Vec<Tag> {
         vec![Tag {

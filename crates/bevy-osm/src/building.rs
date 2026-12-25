@@ -104,7 +104,7 @@ fn build_wall_mesh(building: &Building) -> Mesh {
     wall_mesh
 }
 
-fn build_roof_mesh(building: &Building) -> Mesh {
+pub(crate) fn build_roof_mesh(building: &Building) -> Mesh {
     let mut roof_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
     roof_mesh.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,
@@ -136,6 +136,19 @@ fn build_roof_mesh(building: &Building) -> Mesh {
     roof_mesh.insert_indices(Indices::U32(bs));
 
     roof_mesh
+}
+
+pub(crate) fn build_facade_mesh(building: &Building, chunk_size: Vec2) -> Mesh {
+    let mut mesh = build_wall_mesh(building);
+    let mut uvs = Vec::with_capacity(building.line.len().saturating_sub(1) * 4);
+    for pair in building.line.windows(2) {
+        let delta = Vec2::from_array(pair[1]) - Vec2::from_array(pair[0]);
+        let width = (delta * chunk_size).length() / 8.0;
+        let height = building.height / 12.0;
+        uvs.extend([[0.0, height], [0.0, 0.0], [width, height], [width, 0.0]]);
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh
 }
 
 #[derive(Component, Debug)]
@@ -205,5 +218,40 @@ impl Wall {
             }
         }
         wall
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn facade_uvs_use_world_dimensions() {
+        let building = Building {
+            _class: None,
+            translate: [0.0, 0.0],
+            height: 24.0,
+            line: vec![[0.0, 0.0], [0.1, 0.0], [0.1, 0.2]],
+            vertices: vec![],
+            triangle_indices: vec![],
+        };
+        let mesh = build_facade_mesh(&building, Vec2::new(160.0, 80.0));
+        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("facade UVs missing");
+        };
+        assert_eq!(
+            uvs,
+            &vec![
+                [0.0, 2.0],
+                [0.0, 0.0],
+                [2.0, 2.0],
+                [2.0, 0.0],
+                [0.0, 2.0],
+                [0.0, 0.0],
+                [2.0, 2.0],
+                [2.0, 0.0],
+            ]
+        );
     }
 }

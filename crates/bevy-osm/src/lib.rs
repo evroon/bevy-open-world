@@ -52,6 +52,10 @@ impl Plugin for OSMPlugin {
             .add_systems(EguiPrimaryContextPass, setup_osm_ui)
             .add_systems(Startup, (build_terrain_tile, build_mesh_cache))
             .add_systems(
+                PostUpdate,
+                lighting::update_light_disc_sizes.after(TransformSystems::Propagate),
+            )
+            .add_systems(
                 Update,
                 (
                     update_terrain_quadtree,

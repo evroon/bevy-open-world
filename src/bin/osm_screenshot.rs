@@ -9,6 +9,8 @@ use bevy::{
     asset::AssetMetaCheck,
     camera::{Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
+    light::{Atmosphere, atmosphere::ScatteringMedium},
+    pbr::AtmosphereSettings,
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -26,6 +28,7 @@ use bevy_osm::{
     config::OSMConfig,
     load_data::{ComputeVectorTile, FlatElevation, OSMBuilding},
     location::Location,
+    material::MapMaterialHandle,
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
@@ -131,9 +134,10 @@ fn main() {
                 app.init_resource::<FlatElevation>();
             }
             app.insert_resource(OSMConfig {
+                textured_buildings: location == Location::NewYork,
+                lights_visible: night || location == Location::LondonCityAirport,
                 location,
                 ui_visible: false,
-                lights_visible: night,
                 strokes_visible: true,
                 ..default()
             })
@@ -168,7 +172,7 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol|lax] \
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city] \
                      [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night]"
                 );
                 process::exit(0);
@@ -219,6 +223,8 @@ fn parse_args() -> Result<Options, String> {
         "amsterdam" => Location::Amsterdam,
         "schiphol" => Location::Schiphol,
         "lax" => Location::LosAngeles,
+        "manhattan" => Location::NewYork,
+        "london-city" => Location::LondonCityAirport,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     let output = output.unwrap_or_else(|| match scene {
@@ -324,7 +330,12 @@ fn spawn_simple_camera(mut commands: Commands) {
     ));
 }
 
-fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<NightMode>) {
+fn spawn_camera(
+    mut commands: Commands,
+    config: Res<OSMConfig>,
+    night: Res<NightMode>,
+    mut scattering_mediums: ResMut<Assets<ScatteringMedium>>,
+) {
     let overview = |viewport_height| {
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical { viewport_height },
@@ -354,6 +365,15 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<Night
             Vec3::new(0.0, 2_300.0, 2_300.0),
             overview(3_200.0),
         ),
+        Location::NewYork => (
+            Vec3::new(-1_500.0, 170.0, -250.0),
+            Vec3::new(200.0, 50.0, 2_500.0),
+            Projection::Perspective(PerspectiveProjection {
+                far: 100_000.0,
+                ..default()
+            }),
+        ),
+        Location::LondonCityAirport => london_city_view(),
         _ => (
             Vec3::ZERO,
             Vec3::new(0.0, 200.0, 260.0),
@@ -370,17 +390,48 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<Night
         Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
         projection,
     ));
-    if night.0 {
+    let sunset = config.location == Location::LondonCityAirport;
+    let atmosphere = sunset || config.location == Location::NewYork;
+    if night.0 || atmosphere {
         camera.insert((Hdr, Tonemapping::TonyMcMapface, Bloom::NATURAL));
+    }
+    if atmosphere {
+        camera.insert(AtmosphereSettings::default());
+        commands.spawn(Atmosphere::earth(
+            scattering_mediums.add(ScatteringMedium::earth(256, 256)),
+        ));
     }
     commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: false,
             illuminance: if night.0 { 0.0 } else { 12_000.0 },
+            color: if sunset {
+                Color::srgb(1.0, 0.62, 0.35)
+            } else {
+                Color::WHITE
+            },
             ..default()
         },
-        Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+        if sunset {
+            Transform::from_xyz(-10.0, 1.0, -2.0).looking_at(Vec3::ZERO, Vec3::Y)
+        } else {
+            Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y)
+        },
     ));
+}
+
+fn london_city_view() -> (Vec3, Vec3, Projection) {
+    let perspective = PerspectiveProjection {
+        far: 100_000.0,
+        ..default()
+    };
+    let horizontal = Vec3::new(1_000.0, 0.0, 180.0);
+    let offset = horizontal + Vec3::Y * horizontal.length() * (perspective.fov * 0.5).tan() / 3.0;
+    (
+        Vec3::new(-350.0, 105.0 - offset.y, -180.0),
+        offset,
+        Projection::Perspective(perspective),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,6 +445,10 @@ fn capture_screenshot(
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
     building_meshes: Query<(), With<OSMBuilding>>,
+    config: Res<OSMConfig>,
+    map_materials: Res<MapMaterialHandle>,
+    materials: Res<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
 ) {
     options.elapsed += time.delta();
 
@@ -402,7 +457,13 @@ fn capture_screenshot(
         return;
     }
 
-    let ready = !loaded_chunks.is_empty()
+    let texture_ready = !config.textured_buildings
+        || materials
+            .get(&map_materials.textured_building)
+            .and_then(|material| material.base_color_texture.as_ref())
+            .is_some_and(|texture| asset_server.is_loaded_with_dependencies(texture));
+    let ready = texture_ready
+        && !loaded_chunks.is_empty()
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
@@ -426,12 +487,13 @@ fn capture_screenshot(
     } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
-             {} pending chunks, {} vector tasks, {} building meshes",
+             {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}",
             loaded_chunks.iter().count(),
             loading_chunks.iter().count(),
             pending_chunks.iter().count(),
             vector_tasks.iter().count(),
             building_meshes.iter().count(),
+            texture_ready,
         );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
@@ -502,5 +564,22 @@ fn capture_screenshot_without_assets(
         eprintln!("Timed out waiting to capture the simple scene");
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn london_city_view_has_level_horizon_one_third_from_top() {
+        let (_, offset, projection) = london_city_view();
+        let Projection::Perspective(perspective) = projection else {
+            panic!("London City view must use perspective projection");
+        };
+        let horizontal = offset.xz().length();
+        let horizon = 0.5 - offset.y / horizontal / (2.0 * (perspective.fov * 0.5).tan());
+        assert!((horizon - 1.0 / 3.0).abs() < 0.0001);
+        assert!(offset.x > 0.0 && offset.z > 0.0);
     }
 }

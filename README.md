@@ -16,10 +16,11 @@
 The OSM screenshot renderer waits for map chunks to load, vector tasks to finish, and building
 meshes to spawn before capturing. Regenerate the images with
 `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.jpg`.
-Use `amsterdam` or `schiphol` for the other views. Add `--flat-elevation` when terrain elevation
-tiles are unavailable; the workflow uses this mode. The scheduled/manual workflow regenerates all
-three OSM JPEGs. If they change, it opens a pull request for `master` or pushes directly to the
-selected branch otherwise. The screenshot regression test keeps its PNG baseline and uses a
+Use `amsterdam`, `schiphol`, `lax`, `manhattan`, or `london-city` for the other views, and add
+`--night` for nighttime views. Manhattan uses textured daytime buildings; London City Airport uses
+a sunset sky and illuminated airport lights. Add `--flat-elevation` when terrain elevation tiles
+are unavailable. The scheduled/manual workflow regenerates the OSM JPEGs. If they change, it opens
+a pull request for `master` or pushes directly to the selected branch otherwise. The screenshot regression test keeps its PNG baseline and uses a
 deterministic local scene, with no OSM or raster-tile requests, and allows up to 2% mean pixel error:
 `cargo test --test screenshot`.
 On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set `WGPU_BACKEND=vulkan`
@@ -45,5 +46,7 @@ Currently includes:
 - [bevy-terrain](/crates/bevy-terrain/): A plugin for rendering quadtree terrain in Bevy
 
 ## Resources
+
+The building facade texture is from [streets.gl](https://github.com/StrandedKitty/streets-gl) (MIT license).
 
 See [CREDITS.md](CREDITS.md) for which resources where used.

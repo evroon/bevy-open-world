@@ -1,5 +1,6 @@
 use bevy::{
     color::LinearRgba,
+    image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     prelude::{
         Assets, Color, Cuboid, FromWorld, Handle, Mesh, Resource, StandardMaterial, Vec3, World,
         default,
@@ -34,10 +35,22 @@ pub struct MapMaterialHandle {
     pub lights: HashMap<LightColor, Handle<StandardMaterial>>,
     pub windows: Handle<StandardMaterial>,
     pub unknown_building: Handle<StandardMaterial>,
+    pub textured_building: Handle<StandardMaterial>,
     pub unknown_building_roof: Handle<StandardMaterial>,
 }
 impl FromWorld for MapMaterialHandle {
     fn from_world(world: &mut World) -> Self {
+        let texture = world
+            .resource::<bevy::prelude::AssetServer>()
+            .load_builder()
+            .with_settings(|settings: &mut ImageLoaderSettings| {
+                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    ..default()
+                });
+            })
+            .load("textures/streets-gl/glass_diffuse.png");
         let mut standard_materials = world.resource_mut::<Assets<StandardMaterial>>();
 
         let roof_color = Color::linear_rgb(0.3, 0.3, 0.2);
@@ -100,6 +113,11 @@ impl FromWorld for MapMaterialHandle {
         });
 
         Self {
+            textured_building: standard_materials.add(StandardMaterial {
+                base_color_texture: Some(texture),
+                perceptual_roughness: 0.6,
+                ..default()
+            }),
             windows: standard_materials.add(StandardMaterial {
                 base_color: Color::WHITE,
                 emissive: LinearRgba::rgb(8.0, 4.5, 1.5),

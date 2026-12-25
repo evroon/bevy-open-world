@@ -1,6 +1,6 @@
 use crate::{
     assets::mvt::MVTAsset,
-    building::{build_building_mesh, polygon_building},
+    building::{build_building_mesh, build_facade_mesh, build_roof_mesh, polygon_building},
     cache::{
         MAX_VECTOR_TILE_ZOOM, load_elevation_for_chunk, load_raster_tile_for_chunk,
         load_vector_tile_for_chunk,
@@ -188,17 +188,20 @@ pub fn load_chunk(
 
     let thread_pool = AsyncComputeTaskPool::get();
     let building_material = map_materials.unknown_building.clone();
+    let facade_material = map_materials.textured_building.clone();
     let light_materials = map_materials.lights.clone();
     let window_material = map_materials.windows.clone();
     let strokes_visible = config.strokes_visible;
     let buildings_visible = config.buildings_visible;
     let lights_visible = config.lights_visible;
+    let textured_buildings = config.textured_buildings;
     let vector_entity = commands.spawn_empty().id();
     let vector_chunk = chunk.clone();
 
     let vector_task = thread_pool.spawn(async move {
         let mut computed_strokes: Vec<Mesh> = Vec::new();
         let mut computed_buildings: Vec<Mesh> = Vec::new();
+        let mut computed_facades: Vec<Mesh> = Vec::new();
         let mut lights = LightMeshes::default();
 
         for (tags, layer, source_polygon) in &mvt {
@@ -257,7 +260,18 @@ pub fn load_chunk(
                         .unwrap_or(0.0)
                             + building.offset_above_ground_level;
                         lights.building(&building.polygon, building.height, base, &vector_chunk);
-                        let mesh = build_building_mesh(&building_polygon);
+                        let mesh = if textured_buildings {
+                            computed_facades.push(
+                                build_facade_mesh(
+                                    &building_polygon,
+                                    vector_chunk.get_size_in_meters(),
+                                )
+                                .translated_by(Vec3::Y * base),
+                            );
+                            build_roof_mesh(&building_polygon)
+                        } else {
+                            build_building_mesh(&building_polygon)
+                        };
                         computed_buildings.push(mesh.translated_by(Vec3::Y * base));
                     }
                     _ => {}
@@ -266,14 +280,21 @@ pub fn load_chunk(
         }
         let (lights, windows, floods) = lights.into_meshes();
 
-        let mut merged_buildings: Vec<Mesh> = Vec::new();
+        let mut merged_buildings: Vec<(Mesh, bool)> = Vec::new();
 
         if !computed_buildings.is_empty() {
             let mut first = computed_buildings[0].clone();
             for other in computed_buildings.iter().skip(1) {
                 first.merge(other).expect("could not merge buildings");
             }
-            merged_buildings.push(first);
+            if !computed_facades.is_empty() {
+                let mut first = computed_facades[0].clone();
+                for other in computed_facades.iter().skip(1) {
+                    first.merge(other).expect("could not merge facades");
+                }
+                merged_buildings.push((first, false));
+            }
+            merged_buildings.push((first, true));
         }
 
         let mut command_queue = CommandQueue::default();
@@ -298,13 +319,18 @@ pub fn load_chunk(
 
             let building_handles: Vec<_> = merged_buildings
                 .into_iter()
-                .filter_map(|mesh| {
+                .filter_map(|(mesh, is_facade)| {
                     // Attach bounds before the renderer extracts the mesh.
                     let Some(bounds) = mesh.compute_aabb() else {
                         warn!("Ignoring OSM building mesh without bounds");
                         return None;
                     };
-                    Some((Mesh3d(meshes.add(mesh)), bounds))
+                    let material = if is_facade {
+                        facade_material.clone()
+                    } else {
+                        building_material.clone()
+                    };
+                    Some((Mesh3d(meshes.add(mesh)), bounds, material))
                 })
                 .collect();
 
@@ -325,12 +351,12 @@ pub fn load_chunk(
                 world.entity_mut(chunk_entity).add_child(stroke);
             }
 
-            for (mesh3d, bounds) in building_handles {
+            for (mesh3d, bounds, material) in building_handles {
                 let bm = world
                     .spawn((
                         mesh3d,
                         bounds,
-                        MeshMaterial3d(building_material.clone()),
+                        MeshMaterial3d(material),
                         Transform::IDENTITY,
                         if buildings_visible {
                             Visibility::Visible
@@ -344,11 +370,20 @@ pub fn load_chunk(
             }
 
             for (color, mesh) in lights {
+                let Some(VertexAttributeValues::Float32x3(vertices)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    warn!("Ignoring OSM light mesh without positions");
+                    continue;
+                };
+                let disc_vertices = crate::lighting::LightDiscVertices(vertices.clone());
                 let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
                 let l = world
                     .spawn((
                         Mesh3d(handle),
                         MeshMaterial3d(light_materials[&color].clone()),
+                        disc_vertices,
+                        bevy::camera::visibility::NoFrustumCulling,
                         if lights_visible {
                             Visibility::Visible
                         } else {
