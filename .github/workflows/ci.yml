@@ -33,11 +33,25 @@ jobs:
         run: |
           sudo apt-get update;
           sudo apt-get install --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+        if: runner.os == 'linux'
+
+      - name: Select Mesa lavapipe ICD
+        run: |
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          if [ -z "$icd_path" ]; then
+            echo "Mesa lavapipe Vulkan ICD was not found" >&2
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
         if: runner.os == 'linux'
 
       - name: Build & run tests
-        run: cargo test --all-features --workspace
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a cargo test --all-features --workspace
 
   lint:
     runs-on: ubuntu-latest

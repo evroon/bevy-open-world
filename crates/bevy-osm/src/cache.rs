@@ -157,6 +157,15 @@ pub fn get_new_session(source: &RasterTileSource) {
 }
 
 pub fn ensure_session_is_valid(source: &RasterTileSource) {
+    if !matches!(
+        source,
+        RasterTileSource::CesiumGoogleSatellite
+            | RasterTileSource::CesiumGoogleRoadmaps
+            | RasterTileSource::CesiumGoogleContour
+    ) {
+        return;
+    }
+
     let sampled_chunk = get_chunk_for_coord(0.0, 0.0, 0);
     let source_2 = source.clone();
 

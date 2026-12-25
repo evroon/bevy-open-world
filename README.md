@@ -13,6 +13,16 @@
 ![adsb](.github/screenshots/adsb.png)
 ![osm](.github/screenshots/osm.png)
 
+OSM screenshots can be regenerated after visible map chunks finish loading with
+`cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.png`.
+Use `amsterdam` or `schiphol` for the other views. The scheduled/manual workflow regenerates all
+three OSM images and opens a pull request when they change. The screenshot regression test uses a
+deterministic local scene, with no OSM or raster-tile requests, and allows up to 2% mean pixel error:
+`cargo test --test screenshot`.
+On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set `WGPU_BACKEND=vulkan`
+and `VK_ICD_FILENAMES` to the `lvp_icd*.json` file under `/usr/share/vulkan/icd.d`, and run under
+Xvfb.
+
 This repo contains various crates for open world rendering in Bevy.
 
 > [!IMPORTANT]

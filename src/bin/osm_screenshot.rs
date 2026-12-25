@@ -1,0 +1,339 @@
+use std::{env, path::PathBuf, process, time::Duration};
+
+use bevy::{
+    DefaultPlugins,
+    asset::AssetMetaCheck,
+    pbr::DefaultOpaqueRendererMethod,
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+};
+use bevy_egui::EguiPlugin;
+use bevy_osm::{
+    OSMPlugin, chunk::Chunk, config::OSMConfig, load_data::ComputeVectorTile, location::Location,
+};
+use bevy_terrain::{
+    WaterPlugin,
+    camera::{get_camera_bundle_for_open_world, setup_lighting_for_open_world},
+    quadtree::ChunkLoaded,
+};
+
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
+const SCREENSHOT_WRITE_GRACE_PERIOD: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+enum Scene {
+    Osm,
+    Simple,
+}
+
+struct Options {
+    scene: Scene,
+    location: Location,
+    output: PathBuf,
+    settle_time: Duration,
+}
+
+#[derive(Resource)]
+struct ScreenshotOptions {
+    output: PathBuf,
+    settle_time: Duration,
+    elapsed: Duration,
+    settled: Duration,
+    since_capture: Duration,
+    requested: bool,
+}
+
+fn main() {
+    let options = match parse_args() {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            process::exit(2);
+        }
+    };
+
+    let Options {
+        scene,
+        location,
+        output,
+        settle_time,
+    } = options;
+    let mut app = App::new();
+    app.insert_resource(ScreenshotOptions {
+        output,
+        settle_time,
+        elapsed: Duration::ZERO,
+        settled: Duration::ZERO,
+        since_capture: Duration::ZERO,
+        requested: false,
+    })
+    .add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                file_path: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("assets")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Bevy OpenStreetMap screenshot".into(),
+                    resolution: (1280, 720).into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+    );
+
+    match scene {
+        Scene::Osm => {
+            app.insert_resource(DefaultOpaqueRendererMethod::deferred())
+                .insert_resource(OSMConfig {
+                    location,
+                    ui_visible: false,
+                    ..default()
+                })
+                .add_plugins((OSMPlugin, EguiPlugin::default(), WaterPlugin))
+                .add_systems(Startup, (setup_lighting_for_open_world, spawn_camera))
+                .add_systems(Update, capture_screenshot);
+        }
+        Scene::Simple => {
+            app.add_systems(Startup, (setup_simple_scene, spawn_simple_camera))
+                .add_systems(Update, capture_screenshot_without_assets);
+        }
+    }
+
+    app.run();
+}
+
+fn parse_args() -> Result<Options, String> {
+    let mut scene_name = "osm".to_owned();
+    let mut location_name = "monaco".to_owned();
+    let mut output = None;
+    let mut settle_seconds = 1.0_f64;
+    let mut args = env::args().skip(1);
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage: osm-screenshot [--scene osm|simple] \
+                     [--location monaco|amsterdam|schiphol] \
+                     [--output PATH] [--settle-seconds SECONDS]"
+                );
+                process::exit(0);
+            }
+            "--scene" => {
+                scene_name = args
+                    .next()
+                    .ok_or_else(|| "--scene requires a value".to_owned())?;
+            }
+            "--location" => {
+                location_name = args
+                    .next()
+                    .ok_or_else(|| "--location requires a value".to_owned())?;
+            }
+            "--output" => {
+                output = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--output requires a path".to_owned())?,
+                ));
+            }
+            "--settle-seconds" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--settle-seconds requires a number".to_owned())?;
+                settle_seconds = value
+                    .parse()
+                    .map_err(|_| format!("Invalid wait time: {value}"))?;
+                if !settle_seconds.is_finite() || !(0.0..=60.0).contains(&settle_seconds) {
+                    return Err("--settle-seconds must be between 0 and 60 seconds".into());
+                }
+            }
+            _ => return Err(format!("Unknown argument: {arg}")),
+        }
+    }
+
+    let scene = match scene_name.as_str() {
+        "osm" => Scene::Osm,
+        "simple" => Scene::Simple,
+        _ => return Err(format!("Unsupported scene: {scene_name}")),
+    };
+    let location = match location_name.as_str() {
+        "monaco" => Location::Monaco,
+        "amsterdam" => Location::Amsterdam,
+        "schiphol" => Location::Schiphol,
+        _ => return Err(format!("Unsupported location: {location_name}")),
+    };
+    let output = output.unwrap_or_else(|| match scene {
+        Scene::Osm => PathBuf::from(format!(".github/screenshots/{location_name}.png")),
+        Scene::Simple => PathBuf::from(".github/screenshots/simple-scene.png"),
+    });
+    if output.extension().and_then(|extension| extension.to_str()) != Some("png") {
+        return Err("Screenshot output must use the .png extension".into());
+    }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create output directory: {error}"))?;
+    }
+
+    Ok(Options {
+        scene,
+        location,
+        output,
+        settle_time: Duration::from_secs_f64(settle_seconds),
+    })
+}
+
+fn setup_simple_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.insert_resource(ClearColor(Color::srgb(0.76, 0.83, 0.88)));
+
+    let ground = materials.add(Color::srgb(0.19, 0.36, 0.30));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(22.0, 0.2, 22.0))),
+        MeshMaterial3d(ground),
+        Transform::from_xyz(0.0, -0.1, 0.0),
+    ));
+
+    let road = materials.add(Color::srgb(0.16, 0.18, 0.21));
+    for (position, size) in [
+        (Vec3::new(0.0, 0.02, 0.0), Vec3::new(22.0, 0.04, 1.4)),
+        (Vec3::new(0.0, 0.02, 0.0), Vec3::new(1.4, 0.04, 22.0)),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
+            MeshMaterial3d(road.clone()),
+            Transform::from_translation(position),
+        ));
+    }
+
+    let buildings = [
+        (
+            Vec3::new(-5.0, 1.2, -5.0),
+            Vec3::new(3.0, 2.4, 3.0),
+            Color::srgb(0.80, 0.42, 0.29),
+        ),
+        (
+            Vec3::new(5.0, 1.8, -5.0),
+            Vec3::new(3.4, 3.6, 3.0),
+            Color::srgb(0.88, 0.72, 0.43),
+        ),
+        (
+            Vec3::new(-5.0, 0.9, 5.0),
+            Vec3::new(3.2, 1.8, 3.4),
+            Color::srgb(0.74, 0.75, 0.66),
+        ),
+        (
+            Vec3::new(5.0, 1.4, 5.0),
+            Vec3::new(3.0, 2.8, 3.0),
+            Color::srgb(0.69, 0.49, 0.38),
+        ),
+    ];
+    for (position, size, color) in buildings {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
+            MeshMaterial3d(materials.add(color)),
+            Transform::from_translation(position),
+        ));
+    }
+
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: false,
+            illuminance: 8_000.0,
+            ..default()
+        },
+        Transform::from_xyz(-4.0, 12.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn spawn_simple_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(18.0, 22.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn spawn_camera(mut commands: Commands) {
+    let mut camera = commands.spawn(get_camera_bundle_for_open_world());
+    camera.insert(Transform::from_xyz(0.0, 2_500.0, 1_800.0).looking_at(Vec3::ZERO, Vec3::Y));
+    camera.insert(Projection::Perspective(PerspectiveProjection {
+        near: 0.1,
+        far: 100_000.0,
+        ..default()
+    }));
+}
+
+fn capture_screenshot(
+    time: Res<Time>,
+    mut options: ResMut<ScreenshotOptions>,
+    mut commands: Commands,
+    mut app_exit: MessageWriter<AppExit>,
+    loading_chunks: Query<(), (With<Chunk>, Without<ChunkLoaded>)>,
+    loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
+    vector_tasks: Query<(), With<ComputeVectorTile>>,
+) {
+    options.elapsed += time.delta();
+
+    if options.requested {
+        options.since_capture += time.delta();
+        if options.since_capture >= SCREENSHOT_WRITE_GRACE_PERIOD {
+            app_exit.write(AppExit::Success);
+        }
+        return;
+    }
+
+    let ready = !loaded_chunks.is_empty() && loading_chunks.is_empty() && vector_tasks.is_empty();
+    if ready {
+        options.settled += time.delta();
+    } else {
+        options.settled = Duration::ZERO;
+    }
+
+    if ready && options.settled >= options.settle_time {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(options.output.clone()));
+        options.requested = true;
+    }
+    if options.elapsed >= SCREENSHOT_TIMEOUT {
+        eprintln!("Timed out waiting for OpenStreetMap assets to finish loading");
+        app_exit.write(AppExit::error());
+    }
+}
+
+fn capture_screenshot_without_assets(
+    time: Res<Time>,
+    mut options: ResMut<ScreenshotOptions>,
+    mut commands: Commands,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    options.elapsed += time.delta();
+
+    if options.requested {
+        options.since_capture += time.delta();
+        if options.since_capture >= SCREENSHOT_WRITE_GRACE_PERIOD {
+            app_exit.write(AppExit::Success);
+        }
+        return;
+    }
+
+    if options.elapsed >= options.settle_time {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(options.output.clone()));
+        options.requested = true;
+    }
+    if options.elapsed >= SCREENSHOT_TIMEOUT {
+        eprintln!("Timed out waiting to capture the simple scene");
+        app_exit.write(AppExit::error());
+    }
+}

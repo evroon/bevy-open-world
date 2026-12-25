@@ -66,15 +66,17 @@ impl Plugin for OSMPlugin {
 
 pub fn update_osm_visibility(
     config: Res<OSMConfig>,
-    mut strokes: Query<&mut Visibility, With<OSMStroke>>,
-    mut buildings: Query<&mut Visibility, With<OSMBuilding>>,
-    mut lights: Query<&mut Visibility, With<OSMLight>>,
+    mut visibility_queries: ParamSet<(
+        Query<&mut Visibility, With<OSMStroke>>,
+        Query<&mut Visibility, With<OSMBuilding>>,
+        Query<&mut Visibility, With<OSMLight>>,
+    )>,
 ) {
     if !config.is_changed() {
         return;
     }
 
-    for mut visibility in &mut strokes {
+    for mut visibility in visibility_queries.p0().iter_mut() {
         *visibility = if config.strokes_visible {
             Visibility::Visible
         } else {
@@ -82,7 +84,7 @@ pub fn update_osm_visibility(
         };
     }
 
-    for mut visibility in &mut buildings {
+    for mut visibility in visibility_queries.p1().iter_mut() {
         *visibility = if config.buildings_visible {
             Visibility::Visible
         } else {
@@ -90,7 +92,7 @@ pub fn update_osm_visibility(
         };
     }
 
-    for mut visibility in &mut lights {
+    for mut visibility in visibility_queries.p2().iter_mut() {
         *visibility = if config.lights_visible {
             Visibility::Visible
         } else {

@@ -1,0 +1,101 @@
+name: Update OSM screenshots
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * 1"
+  push:
+    branches:
+      - master
+      - automatic-engine
+    paths:
+      - .github/workflows/update-osm-screenshots.yml
+      - src/bin/osm_screenshot.rs
+      - crates/bevy-osm/src/cache.rs
+      - crates/bevy-osm/src/location.rs
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: osm-screenshot-update-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-osm-screenshots-${{ hashFiles('**/Cargo.lock') }}
+
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+
+      - name: Install Linux rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+
+      - name: Select Mesa lavapipe ICD
+        run: |
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          if [ -z "$icd_path" ]; then
+            echo "Mesa lavapipe Vulkan ICD was not found" >&2
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+
+      - name: Build screenshot renderer
+        run: cargo build --bin osm-screenshot
+
+      - name: Render OSM screenshots
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          for location in monaco amsterdam schiphol; do
+            xvfb-run -a target/debug/osm-screenshot \
+              --location "$location" \
+              --output ".github/screenshots/$location.png" \
+              --settle-seconds 3
+          done
+
+      - name: Open pull request with updated screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add .github/screenshots/monaco.png \
+            .github/screenshots/amsterdam.png \
+            .github/screenshots/schiphol.png
+          if git diff --cached --quiet; then
+            echo "OSM screenshots have not changed"
+            exit 0
+          fi
+
+          branch="update-osm-screenshots-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Update OSM screenshots"
+          git push origin "$branch"
+
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$GITHUB_REF_NAME" \
+            --head "$branch" \
+            --title "Update OSM screenshots" \
+            --body "Regenerate the Monaco, Amsterdam, and Schiphol OSM screenshots with the scheduled screenshot workflow."
