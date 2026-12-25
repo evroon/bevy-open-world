@@ -86,6 +86,13 @@ jobs:
             test -s "$RUNNER_TEMP/adsb/$location-adsb.jpg"
           done
 
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: adsb-screenshots
+          path: ${{ runner.temp }}/adsb/*-adsb.jpg
+          if-no-files-found: error
+
       - name: Publish screenshots
         run: |
           cp "$RUNNER_TEMP"/adsb/{schiphol,london}-adsb.jpg .github/screenshots/
@@ -96,4 +103,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Update ADS-B screenshots"
-          git push origin "HEAD:$GITHUB_REF"
+          for attempt in 1 2 3; do
+            git fetch origin "$GITHUB_REF"
+            git rebase FETCH_HEAD
+            if git push origin "HEAD:$GITHUB_REF"; then
+              exit 0
+            fi
+          done
+          echo "Could not publish screenshots after concurrent branch updates" >&2
+          exit 1
