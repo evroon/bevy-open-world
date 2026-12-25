@@ -28,6 +28,22 @@ impl LightMesh {
             .extend([start, start + 1, start + 2, start, start + 2, start + 3]);
     }
 
+    fn disc(&mut self, center: Vec3, x: Vec3, z: Vec3) {
+        let start = self.positions.len() as u32;
+        self.positions.push(center.to_array());
+        self.normals.push(Vec3::Y.to_array());
+        for i in 0..8 {
+            let angle = i as f32 * std::f32::consts::TAU / 8.0;
+            self.positions
+                .push((center + x * angle.cos() - z * angle.sin()).to_array());
+            self.normals.push(Vec3::Y.to_array());
+        }
+        for i in 0..8 {
+            self.indices
+                .extend([start, start + 1 + i, start + 1 + (i + 1) % 8]);
+        }
+    }
+
     fn into_mesh(self) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
@@ -46,7 +62,7 @@ pub(crate) struct LightMeshes {
 
 impl LightMeshes {
     fn ground_light(&mut self, color: LightColor, point: Vec2, chunk: &Chunk, heightmap: &Image) {
-        self.add_ground_light(color, point, point, chunk, heightmap);
+        self.add_ground_light(color, point, point, 1.5, chunk, heightmap);
     }
 
     fn add_ground_light(
@@ -54,6 +70,7 @@ impl LightMeshes {
         color: LightColor,
         point: Vec2,
         elevation_point: Vec2,
+        altitude: f32,
         chunk: &Chunk,
         heightmap: &Image,
     ) {
@@ -72,23 +89,16 @@ impl LightMeshes {
             | LightColor::TaxiwayEdge
             | LightColor::Threshold
             | LightColor::Approach
-            | LightColor::ApproachRed => 1.2,
-            _ => 4.0,
+            | LightColor::ApproachRed => 1.8,
+            LightColor::Apron => 2.5,
+            _ => 1.5,
         };
         let radius = Vec2::splat(radius_m) / size;
-        let y = height + 1.5;
+        let y = height + altitude;
         let center = Vec3::new(point.x, y, point.y);
         let x = Vec3::X * radius.x;
         let z = Vec3::Z * radius.y;
-        self.surfaces.entry(color).or_default().quad(
-            [
-                center - x - z,
-                center - x + z,
-                center + x + z,
-                center + x - z,
-            ],
-            Vec3::Y,
-        );
+        self.surfaces.entry(color).or_default().disc(center, x, z);
     }
 
     pub(crate) fn path(
@@ -232,6 +242,19 @@ impl LightMeshes {
                             heightmap,
                         );
                     }
+                    for (index, color) in [
+                        LightColor::Approach,
+                        LightColor::Approach,
+                        LightColor::ApproachRed,
+                        LightColor::ApproachRed,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let point = end - direction * 250.0 / size
+                            + perpendicular * (38.0 + index as f32 * 8.0) / size;
+                        self.approach_light(color, point, chunk, heightmap);
+                    }
                 }
             }
         }
@@ -242,6 +265,7 @@ impl LightMeshes {
             color,
             point,
             point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
+            1.5,
             chunk,
             heightmap,
         );
@@ -273,7 +297,7 @@ impl LightMeshes {
                 else {
                     continue;
                 };
-                self.ground_light(LightColor::Apron, point, chunk, heightmap);
+                self.add_ground_light(LightColor::Apron, point, point, 20.0, chunk, heightmap);
                 self.floods.push(Vec3::new(point.x, height + 20.0, point.y));
             }
         }
