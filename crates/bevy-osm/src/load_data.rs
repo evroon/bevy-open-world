@@ -18,6 +18,7 @@ use crate::{
 use bevy::{
     camera::primitives::MeshAabb,
     ecs::{system::SystemState, world::CommandQueue},
+    mesh::VertexAttributeValues,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future},
 };
@@ -203,8 +204,22 @@ pub fn load_chunk(
                     BuildInstruction::Light(light) => {
                         lights.push(light);
                     }
-                    BuildInstruction::Stroke(stroke) if stroke.polygon.iter().len() > 2 => {
-                        computed_strokes.push(spawn_stroke_mesh(stroke.polygon.clone(), stroke));
+                    BuildInstruction::Stroke(stroke) if stroke.polygon.len() >= 2 => {
+                        let mut mesh = spawn_stroke_mesh(stroke.polygon.clone(), stroke);
+                        if let Some(VertexAttributeValues::Float32x3(positions)) =
+                            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+                        {
+                            for position in positions {
+                                position[1] = get_elevation_for_chunk(
+                                    Vec3::new(position[0], 0.0, position[2]),
+                                    &heightmap,
+                                    &vector_chunk,
+                                )
+                                .unwrap_or(0.0)
+                                    + 1.0;
+                            }
+                        }
+                        computed_strokes.push(mesh);
                     }
                     BuildInstruction::Building(building) => {
                         let building_polygon =

@@ -81,7 +81,7 @@ fn main() {
     if night {
         app.insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
-            brightness: 2.0,
+            brightness: 50.0,
             ..default()
         })
         .insert_resource(ClearColor(Color::srgb(0.005, 0.008, 0.02)));
@@ -136,9 +136,7 @@ fn main() {
                 ..default()
             })
             .add_plugins((OSMPlugin, EguiPlugin::default()));
-            if !flat_elevation {
-                app.add_plugins(bevy_terrain::WaterPlugin);
-            }
+            // Raster tiles show water without flooding land below sea level.
             app.add_systems(Startup, spawn_camera)
                 .add_systems(Last, capture_screenshot);
         }

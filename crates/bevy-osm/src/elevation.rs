@@ -19,7 +19,6 @@ use crate::{
 };
 use bevy::prelude::*;
 
-const HEIGHT_OFFSET: f32 = 130.0;
 pub const TILE_VERTEX_COUNT: i32 = 64;
 pub const TILE_PIXEL_COUNT: i32 = 512;
 const DOWNSAMPLE_FACTOR: i32 = TILE_PIXEL_COUNT / TILE_VERTEX_COUNT;
@@ -27,9 +26,8 @@ const DOWNSAMPLE_FACTOR: i32 = TILE_PIXEL_COUNT / TILE_VERTEX_COUNT;
 /// Source: https://github.com/tilezen/joerd/blob/master/docs/formats.md
 pub fn elevation_color_to_height_meters(c: Color) -> f32 {
     let lin_color = c.to_srgba();
-    (lin_color.red * 256.0 * 256.0 + lin_color.green * 256.0 + lin_color.blue)
+    (lin_color.red * 256.0 * 255.0 + lin_color.green * 255.0 + lin_color.blue * (255.0 / 256.0))
         - 32768.0
-        - HEIGHT_OFFSET
 }
 
 pub fn get_elevation_local(image: &Image, local_coords: IVec2) -> f32 {
@@ -134,6 +132,14 @@ pub fn spawn_elevation_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrarium_pixels_decode_to_meters() {
+        assert!(elevation_color_to_height_meters(Color::srgb_u8(128, 0, 0)).abs() < 0.01);
+        assert!(
+            (elevation_color_to_height_meters(Color::srgb_u8(128, 42, 128)) - 42.5).abs() < 0.01
+        );
+    }
 
     #[test]
     fn overzoomed_chunks_sample_their_subtile_of_the_mapterhorn_parent() {
