@@ -15,7 +15,7 @@ impl Location {
         match self {
             Self::Amsterdam => Vec2::new(52.3728, 4.8936),
             Self::London => Vec2::new(51.509865, -0.118092),
-            Self::Monaco => Vec2::new(43.71795, 7.38732),
+            Self::Monaco => Vec2::new(43.7384, 7.4246),
             Self::NewYork => Vec2::new(40.70869, -73.99446),
             Self::Schiphol => Vec2::new(52.3105, 4.7683),
         }

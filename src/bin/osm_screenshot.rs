@@ -285,7 +285,7 @@ fn spawn_simple_camera(mut commands: Commands) {
 
 fn spawn_camera(mut commands: Commands) {
     let mut camera = commands.spawn(get_camera_bundle_for_open_world());
-    camera.insert(Transform::from_xyz(0.0, 1_200.0, 1_000.0).looking_at(Vec3::ZERO, Vec3::Y));
+    camera.insert(Transform::from_xyz(0.0, 300.0, 600.0).looking_at(Vec3::ZERO, Vec3::Y));
     camera.insert(Projection::Perspective(PerspectiveProjection {
         near: 0.1,
         far: 100_000.0,
