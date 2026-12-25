@@ -62,6 +62,7 @@ bevy = { workspace = true }
 bevy-volumetric-clouds = { version = "0.2.0", features = ["fly_camera"] }
 bevy-where-was-i = { workspace = true }
 bevy_egui = { workspace = true }
+bevy-adsb = { path = "crates/bevy-adsb" }
 bevy-osm = { path = "crates/bevy-osm" }
 bevy-terrain = { path = "crates/bevy-terrain" }
 noise = "0.9.0"
@@ -76,7 +77,6 @@ thiserror = { workspace = true }
 bevy_panorbit_camera = { workspace = true }
 image = { version = "0.25.9", default-features = false, features = ["png"] }
 
-bevy-adsb = { path = "crates/bevy-adsb" }
 bevy-earth = { path = "crates/bevy-earth" }
 bevy-flight-sim = { path = "crates/bevy-flight-sim" }
 bevy-night-sky = { path = "crates/bevy-night-sky" }

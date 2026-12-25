@@ -43,6 +43,10 @@ use bevy_terrain::{
 
 pub struct OSMPlugin;
 
+/// Number of neighboring zoom-9 root tiles to load in each direction.
+#[derive(Resource, Default)]
+pub struct RootTileRadius(pub i32);
+
 impl Plugin for OSMPlugin {
     fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<WaterMaterialPlugin>() {
@@ -143,7 +147,11 @@ pub fn update_osm_visibility(
     }
 }
 
-pub fn build_terrain_tile(mut commands: Commands, osm_config: Res<OSMConfig>) {
+pub fn build_terrain_tile(
+    mut commands: Commands,
+    osm_config: Res<OSMConfig>,
+    radius: Option<Res<RootTileRadius>>,
+) {
     let origin = osm_config.location.get_world_center();
 
     let config = QuadTreeConfig {
@@ -157,12 +165,28 @@ pub fn build_terrain_tile(mut commands: Commands, osm_config: Res<OSMConfig>) {
 
     ensure_session_is_valid(&osm_config.raster_tile_source);
 
-    commands.spawn((
-        Transform::IDENTITY,
-        QuadTree {
-            root: get_root_chunk_for_location(&osm_config.location),
-        },
-        config.clone(),
-        Visibility::Inherited,
-    ));
+    let root = get_root_chunk_for_location(&osm_config.location);
+    let radius = radius.map_or(0, |radius| radius.0);
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            let center = root.rect.center()
+                + Vec2::new(
+                    dx as f32 * root.rect.width(),
+                    dy as f32 * root.rect.height(),
+                );
+            commands.spawn((
+                Transform::IDENTITY,
+                QuadTree {
+                    root: bevy_terrain::quadtree::QuadTreeNode::new(
+                        center,
+                        root.rect.size(),
+                        root.x + dx,
+                        root.y + dy,
+                    ),
+                },
+                config.clone(),
+                Visibility::Inherited,
+            ));
+        }
+    }
 }
