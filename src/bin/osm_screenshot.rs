@@ -7,7 +7,9 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
-    camera::ScalingMode,
+    camera::{Hdr, ScalingMode},
+    core_pipeline::tonemapping::Tonemapping,
+    post_process::bloom::Bloom,
     prelude::*,
     render::{
         RenderPlugin,
@@ -356,12 +358,15 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<Night
             }),
         ),
     };
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         NoIndirectDrawing,
         Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
         projection,
     ));
+    if night.0 {
+        camera.insert((Hdr, Tonemapping::TonyMcMapface, Bloom::NATURAL));
+    }
     commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: false,

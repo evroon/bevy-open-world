@@ -96,6 +96,16 @@ pub enum LightColor {
     Red,
     White,
     Yellow,
+    Motorway,
+    Arterial,
+    Local,
+    Rail,
+    RunwayCenter,
+    RunwayEdge,
+    Approach,
+    TaxiwayCenter,
+    TaxiwayEdge,
+    Jetway,
 }
 
 pub struct LightInstruction {

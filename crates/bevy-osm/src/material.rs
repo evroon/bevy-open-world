@@ -119,7 +119,7 @@ impl FromWorld for MapMaterialHandle {
                         depth_bias: 0.,
                         reflectance: 0.5,
                         perceptual_roughness: 0.7,
-                        emissive: LinearRgba::rgb(100.0, 100.0, 255.0),
+                        emissive: LinearRgba::rgb(100.0, 100.0, 100.0),
                         ..default()
                     }),
                 ),
@@ -180,6 +180,31 @@ impl FromWorld for MapMaterialHandle {
                 ),
             ])
             .into_iter()
+            .chain(
+                [
+                    (LightColor::Motorway, LinearRgba::rgb(20.0, 15.0, 9.0)),
+                    (LightColor::Arterial, LinearRgba::rgb(15.0, 9.0, 3.5)),
+                    (LightColor::Local, LinearRgba::rgb(9.0, 3.8, 1.0)),
+                    (LightColor::Rail, LinearRgba::rgb(7.0, 8.0, 10.0)),
+                    (LightColor::RunwayCenter, LinearRgba::rgb(18.0, 19.0, 20.0)),
+                    (LightColor::RunwayEdge, LinearRgba::rgb(13.0, 14.0, 15.0)),
+                    (LightColor::Approach, LinearRgba::rgb(24.0, 23.0, 21.0)),
+                    (LightColor::TaxiwayCenter, LinearRgba::rgb(1.0, 13.0, 3.0)),
+                    (LightColor::TaxiwayEdge, LinearRgba::rgb(0.7, 2.0, 14.0)),
+                    (LightColor::Jetway, LinearRgba::rgb(11.0, 10.0, 8.0)),
+                ]
+                .into_iter()
+                .map(|(color, emissive)| {
+                    (
+                        color,
+                        standard_materials.add(StandardMaterial {
+                            base_color: Color::BLACK,
+                            emissive,
+                            ..default()
+                        }),
+                    )
+                }),
+            )
             .collect(),
         }
     }

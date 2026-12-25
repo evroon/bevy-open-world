@@ -26,5 +26,9 @@ green taxiway centerlines, and simplified approach lights based on
 Tile boundaries and source geometry can limit the inferred approach layout.
 Jetway lights require jetway geometry; the current OpenMapTiles aeroway schema
 does not provide it, so they cannot be shown with the default tile source.
+Light sizes are exaggerated for visibility at map scale. Night screenshots use
+HDR and bloom; other cameras need HDR, tonemapping and bloom to show the glow.
+Underground segments are excluded when the source includes tunnel, covered,
+underground location or negative layer metadata.
 Building façades receive simulated illuminated windows inspired by
 [streets.gl](https://github.com/StrandedKitty/streets-gl).

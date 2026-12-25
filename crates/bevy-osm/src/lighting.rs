@@ -64,7 +64,7 @@ impl LightMeshes {
             return;
         };
         let size = chunk.get_size_in_meters();
-        let radius = Vec2::new(1.5 / size.x, 1.5 / size.y);
+        let radius = Vec2::splat(6.0) / size;
         let y = height + 1.5;
         let center = Vec3::new(point.x, y, point.y);
         let x = Vec3::X * radius.x;
@@ -88,7 +88,7 @@ impl LightMeshes {
         chunk: &Chunk,
         heightmap: &Image,
     ) {
-        if tags.iter().any(|tag| tag.key == "lit" && tag.val == "no") {
+        if !is_surface_lit(tags) {
             return;
         }
         let Some(class) = tags
@@ -101,19 +101,19 @@ impl LightMeshes {
         let size = chunk.get_size_in_meters();
         let (spacing, offset, color, airport) = match (layer, class) {
             (OMTLayer::Transportation, "motorway" | "trunk") => {
-                (45.0, 9.0, LightColor::White, false)
+                (45.0, 9.0, LightColor::Motorway, false)
             }
             (OMTLayer::Transportation, "primary" | "secondary") => {
-                (35.0, 6.0, LightColor::Yellow, false)
+                (35.0, 6.0, LightColor::Arterial, false)
             }
             (
                 OMTLayer::Transportation,
                 "tertiary" | "minor" | "service" | "busway" | "bus_guideway",
-            ) => (30.0, 4.0, LightColor::Orange, false),
-            (OMTLayer::Transportation, "rail") => (45.0, 4.0, LightColor::White, false),
-            (OMTLayer::Aeroway, "runway") => (15.24, 0.0, LightColor::White, true),
-            (OMTLayer::Aeroway, "taxiway") => (30.0, 0.0, LightColor::Green, true),
-            (OMTLayer::Aeroway, "jetway" | "jet_bridge") => (15.0, 0.0, LightColor::White, true),
+            ) => (30.0, 4.0, LightColor::Local, false),
+            (OMTLayer::Transportation, "rail") => (45.0, 4.0, LightColor::Rail, false),
+            (OMTLayer::Aeroway, "runway") => (15.24, 0.0, LightColor::RunwayCenter, true),
+            (OMTLayer::Aeroway, "taxiway") => (30.0, 0.0, LightColor::TaxiwayCenter, true),
+            (OMTLayer::Aeroway, "jetway" | "jet_bridge") => (15.0, 0.0, LightColor::Jetway, true),
             _ => return,
         };
         let path = if airport {
@@ -141,9 +141,9 @@ impl LightMeshes {
         });
         if class == "runway" || class == "taxiway" {
             let (edge_spacing, half_width, edge_color) = if class == "runway" {
-                (60.0, 22.5, LightColor::White)
+                (60.0, 22.5, LightColor::RunwayEdge)
             } else {
-                (30.0, 11.0, LightColor::Blue)
+                (30.0, 11.0, LightColor::TaxiwayEdge)
             };
             sample_path(&path, size, edge_spacing, |point, normal| {
                 self.ground_light(
@@ -177,7 +177,7 @@ impl LightMeshes {
                 for step in 1..=30 {
                     let point = end + direction * (step as f32 * 30.0) / size;
                     self.add_ground_light(
-                        LightColor::White,
+                        LightColor::Approach,
                         point,
                         point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
                         chunk,
@@ -187,7 +187,7 @@ impl LightMeshes {
                         for offset in [-12.0, -6.0, 6.0, 12.0] {
                             let point = point + perpendicular * offset / size;
                             self.add_ground_light(
-                                LightColor::White,
+                                LightColor::Approach,
                                 point,
                                 point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
                                 chunk,
@@ -248,6 +248,17 @@ impl LightMeshes {
             .collect();
         (surfaces, windows)
     }
+}
+
+fn is_surface_lit(tags: &[Tag]) -> bool {
+    !tags.iter().any(|tag| match tag.key.as_str() {
+        "lit" => tag.val == "no",
+        "brunnel" => tag.val == "tunnel",
+        "tunnel" | "covered" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
+        "location" => tag.val == "underground",
+        "layer" => tag.val.parse::<i32>().is_ok_and(|layer| layer < 0),
+        _ => false,
+    })
 }
 
 fn airport_centerline(points: &[Point], size: Vec2) -> Vec<Vec2> {
@@ -315,20 +326,44 @@ mod tests {
         for (sample, expected) in samples.iter().zip([5.0, 15.0, 25.0]) {
             assert!((sample - expected).abs() < 0.001);
         }
+    }
 
-        #[test]
-        fn runway_polygon_centerline_uses_long_axis() {
-            let path = airport_centerline(
-                &[
-                    Point::new(-0.4, -0.02),
-                    Point::new(0.4, -0.02),
-                    Point::new(0.4, 0.02),
-                    Point::new(-0.4, 0.02),
-                    Point::new(-0.4, -0.02),
-                ],
-                Vec2::splat(1_000.0),
-            );
-            assert_eq!(path, [Vec2::new(-0.4, 0.0), Vec2::new(0.4, 0.0)]);
+    #[test]
+    fn runway_polygon_centerline_uses_long_axis() {
+        let path = airport_centerline(
+            &[
+                Point::new(-0.4, -0.02),
+                Point::new(0.4, -0.02),
+                Point::new(0.4, 0.02),
+                Point::new(-0.4, 0.02),
+                Point::new(-0.4, -0.02),
+            ],
+            Vec2::splat(1_000.0),
+        );
+        assert_eq!(path, [Vec2::new(-0.4, 0.0), Vec2::new(0.4, 0.0)]);
+    }
+
+    #[test]
+    fn suppresses_tunnels_and_other_underground_features() {
+        for (key, val) in [
+            ("brunnel", "tunnel"),
+            ("tunnel", "yes"),
+            ("tunnel", "culvert"),
+            ("covered", "yes"),
+            ("location", "underground"),
+            ("layer", "-1"),
+            ("lit", "no"),
+        ] {
+            assert!(!is_surface_lit(&[Tag {
+                key: key.into(),
+                val: val.into(),
+            }]));
+        }
+        for (key, val) in [("brunnel", "bridge"), ("tunnel", "no"), ("layer", "0")] {
+            assert!(is_surface_lit(&[Tag {
+                key: key.into(),
+                val: val.into(),
+            }]));
         }
     }
 }
