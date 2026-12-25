@@ -13,8 +13,12 @@ use bevy::{
 };
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
-    OSMPlugin, chunk::Chunk, config::OSMConfig, load_data::ComputeVectorTile,
-    load_data::FlatElevation, location::Location,
+    OSMPlugin,
+    chunk::Chunk,
+    config::OSMConfig,
+    load_data::ComputeVectorTile,
+    load_data::{FlatElevation, OSMBuilding},
+    location::Location,
 };
 use bevy_terrain::{
     camera::{get_camera_bundle_for_open_world, setup_lighting_for_open_world},
@@ -303,6 +307,7 @@ fn capture_screenshot(
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
+    building_meshes: Query<(), With<OSMBuilding>>,
 ) {
     options.elapsed += time.delta();
 
@@ -325,6 +330,15 @@ fn capture_screenshot(
     }
 
     if ready && options.settled >= options.settle_time {
+        let building_mesh_count = building_meshes.iter().count();
+        eprintln!("Loaded {building_mesh_count} OSM building meshes");
+        if building_mesh_count == 0 {
+            eprintln!("No OSM building meshes were loaded before capture");
+            options.failed.store(true, Ordering::Relaxed);
+            app_exit.write(AppExit::error());
+            return;
+        }
+
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(options.output.clone()));
