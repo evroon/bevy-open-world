@@ -39,3 +39,6 @@ Underground or indoor segments are excluded when the source includes tunnel,
 covered, indoor, underground location or negative layer/level metadata.
 Building façades receive simulated illuminated windows inspired by
 [streets.gl](https://github.com/StrandedKitty/streets-gl).
+Set `OSMConfig::textured_buildings` and `textured_surfaces` to use textured
+building façades, roofs, roads and railways. Material tags are used when
+available; the default tile source does not preserve every OSM material tag.

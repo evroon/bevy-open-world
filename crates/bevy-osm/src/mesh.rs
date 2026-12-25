@@ -10,7 +10,7 @@ use lyon::{
 };
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillTessellator, FillVertex, FillVertexConstructor, LineJoin,
-    StrokeOptions, StrokeTessellator, StrokeVertex, StrokeVertexConstructor,
+    Side, StrokeOptions, StrokeTessellator, StrokeVertex, StrokeVertexConstructor,
 };
 
 use crate::osm_types::BuildingClass;
@@ -22,6 +22,7 @@ type IndexType = u32;
 pub struct Vertex {
     pub position: [f32; 2],
     pub color: [f32; 4],
+    pub uv: [f32; 2],
 }
 pub type VertexBuffers = lyon_tessellation::VertexBuffers<Vertex, IndexType>;
 /// Zero-sized type used to implement various vertex construction traits from
@@ -36,6 +37,7 @@ impl FillVertexConstructor<Vertex> for VertexConstructor {
         Vertex {
             position: [vertex.position().x, vertex.position().y],
             color: self.color.to_linear().to_f32_array(),
+            uv: [vertex.position().x, vertex.position().y],
         }
     }
 }
@@ -46,6 +48,14 @@ impl StrokeVertexConstructor<Vertex> for VertexConstructor {
         Vertex {
             position: [vertex.position().x, vertex.position().y],
             color: self.color.to_linear().to_f32_array(),
+            uv: [
+                if vertex.side() == Side::Positive {
+                    1.0
+                } else {
+                    0.0
+                },
+                vertex.advancement(),
+            ],
         }
     }
 }
@@ -198,6 +208,10 @@ pub fn build_mesh(buffers: &VertexBuffers, z: f32) -> Mesh {
             .map(|v| v.color)
             .collect::<Vec<[f32; 4]>>(),
     );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        buffers.vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+    );
 
     mesh
 }
@@ -218,5 +232,14 @@ mod tests {
         );
 
         assert!(mesh.indices().is_some());
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("stroke UVs missing");
+        };
+        assert!(uvs.iter().any(|uv| uv[1] == 0.0));
+        assert!(uvs.iter().any(|uv| uv[1] == 1.0));
+        assert!(uvs.iter().any(|uv| uv[0] == 0.0));
+        assert!(uvs.iter().any(|uv| uv[0] == 1.0));
     }
 }

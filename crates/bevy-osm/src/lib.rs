@@ -63,9 +63,28 @@ impl Plugin for OSMPlugin {
                     load_unloaded_chunks.before(update_terrain_quadtree),
                     insert_chunks_from_quadtree.before(update_terrain_quadtree),
                     update_osm_visibility,
+                    update_facade_glow,
                     update_performance,
                 ),
             );
+    }
+}
+
+fn update_facade_glow(
+    config: Res<OSMConfig>,
+    map_materials: Res<MapMaterialHandle>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if config.is_changed() {
+        for handle in &map_materials.glowing_facades {
+            if let Some(mut material) = materials.get_mut(handle) {
+                material.emissive = if config.lights_visible {
+                    bevy::color::LinearRgba::rgb(0.7, 0.4, 0.15)
+                } else {
+                    bevy::color::LinearRgba::BLACK
+                };
+            }
+        }
     }
 }
 

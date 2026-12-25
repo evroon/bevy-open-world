@@ -138,16 +138,62 @@ pub(crate) fn build_roof_mesh(building: &Building) -> Mesh {
     roof_mesh
 }
 
-pub(crate) fn build_facade_mesh(building: &Building, chunk_size: Vec2) -> Mesh {
+pub(crate) fn build_facade_mesh(
+    building: &Building,
+    chunk_size: Vec2,
+    windows: bool,
+    has_windows: bool,
+) -> Option<Mesh> {
     let mut mesh = build_wall_mesh(building);
     let mut uvs = Vec::with_capacity(building.line.len().saturating_sub(1) * 4);
-    for pair in building.line.windows(2) {
+    let mut indices = Vec::new();
+    for (i, pair) in building.line.windows(2).enumerate() {
         let delta = Vec2::from_array(pair[1]) - Vec2::from_array(pair[0]);
         let width = (delta * chunk_size).length() / 8.0;
         let height = building.height / 12.0;
         uvs.extend([[0.0, height], [0.0, 0.0], [width, height], [width, 0.0]]);
+        if (has_windows && width >= 0.5) == windows {
+            let i = i as u32 * 4;
+            indices.extend([i, i + 2, i + 1, i + 2, i + 3, i + 1]);
+        }
+    }
+    if indices.is_empty() {
+        return None;
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    Some(mesh)
+}
+
+pub(crate) fn build_textured_roof_mesh(
+    building: &Building,
+    chunk_size: Vec2,
+    scale: Option<f32>,
+) -> Mesh {
+    let mut mesh = build_roof_mesh(building);
+    let points: Vec<Vec2> = building
+        .vertices
+        .iter()
+        .map(|p| Vec2::new(p[0], p[2]) * chunk_size)
+        .collect();
+    let min = points
+        .iter()
+        .copied()
+        .fold(Vec2::splat(f32::INFINITY), Vec2::min);
+    let max = points
+        .iter()
+        .copied()
+        .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max);
+    let size = scale
+        .map(Vec2::splat)
+        .unwrap_or((max - min).max(Vec2::splat(0.001)));
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        points
+            .iter()
+            .map(|point| ((*point - min) / size).to_array())
+            .collect::<Vec<_>>(),
+    );
     mesh
 }
 
@@ -235,7 +281,7 @@ mod tests {
             vertices: vec![],
             triangle_indices: vec![],
         };
-        let mesh = build_facade_mesh(&building, Vec2::new(160.0, 80.0));
+        let mesh = build_facade_mesh(&building, Vec2::new(160.0, 80.0), true, true).unwrap();
         let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
         else {
             panic!("facade UVs missing");
@@ -252,6 +298,56 @@ mod tests {
                 [2.0, 2.0],
                 [2.0, 0.0],
             ]
+        );
+    }
+
+    #[test]
+    fn facade_selects_windowless_short_edges_and_roof_uv_scales() {
+        let building = Building {
+            _class: None,
+            translate: [0.0, 0.0],
+            height: 12.0,
+            line: vec![[0.0, 0.0], [0.01, 0.0], [0.1, 0.0]],
+            vertices: vec![[0.0, 12.0, 0.0], [0.1, 12.0, 0.0], [0.1, 12.0, 0.2]],
+            triangle_indices: vec![0, 1, 2],
+        };
+        let size = Vec2::splat(100.0);
+        assert_eq!(
+            build_facade_mesh(&building, size, false, true)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert_eq!(
+            build_facade_mesh(&building, size, true, true)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert!(build_facade_mesh(&building, size, true, false).is_none());
+        let mut facade = build_facade_mesh(&building, size, true, true).unwrap();
+        assert!(facade.generate_tangents().is_ok());
+        let roof = build_textured_roof_mesh(&building, size, Some(10.0));
+        assert_eq!(
+            roof.attribute(Mesh::ATTRIBUTE_UV_0),
+            Some(&VertexAttributeValues::Float32x2(vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 2.0]
+            ]))
+        );
+        let roof = build_textured_roof_mesh(&building, size, None);
+        assert_eq!(
+            roof.attribute(Mesh::ATTRIBUTE_UV_0),
+            Some(&VertexAttributeValues::Float32x2(vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0]
+            ]))
         );
     }
 }

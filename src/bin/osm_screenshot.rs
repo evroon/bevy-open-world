@@ -134,7 +134,8 @@ fn main() {
                 app.init_resource::<FlatElevation>();
             }
             app.insert_resource(OSMConfig {
-                textured_buildings: location == Location::NewYork,
+                textured_buildings: true,
+                textured_surfaces: true,
                 lights_visible: night || location == Location::LondonCityAirport,
                 location,
                 ui_visible: false,
@@ -457,11 +458,31 @@ fn capture_screenshot(
         return;
     }
 
-    let texture_ready = !config.textured_buildings
-        || materials
-            .get(&map_materials.textured_building)
-            .and_then(|material| material.base_color_texture.as_ref())
-            .is_some_and(|texture| asset_server.is_loaded_with_dependencies(texture));
+    let material_ready = |handle: &Handle<StandardMaterial>| {
+        materials.get(handle).is_some_and(|material| {
+            [
+                &material.base_color_texture,
+                &material.normal_map_texture,
+                &material.metallic_roughness_texture,
+            ]
+            .into_iter()
+            .all(|texture| {
+                texture
+                    .as_ref()
+                    .is_some_and(|texture| asset_server.is_loaded_with_dependencies(texture))
+            }) && material
+                .emissive_texture
+                .as_ref()
+                .is_none_or(|texture| asset_server.is_loaded_with_dependencies(texture))
+        })
+    };
+    let texture_ready = (!config.textured_buildings
+        || map_materials
+            .textured_facades
+            .iter()
+            .chain(&map_materials.textured_roofs)
+            .all(material_ready))
+        && (!config.textured_surfaces || map_materials.textured_roads.iter().all(material_ready));
     let ready = texture_ready
         && !loaded_chunks.is_empty()
         && loading_chunks.is_empty()

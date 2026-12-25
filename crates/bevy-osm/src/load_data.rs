@@ -1,6 +1,8 @@
 use crate::{
     assets::mvt::MVTAsset,
-    building::{build_building_mesh, build_facade_mesh, build_roof_mesh, polygon_building},
+    building::{
+        build_building_mesh, build_facade_mesh, build_textured_roof_mesh, polygon_building,
+    },
     cache::{
         MAX_VECTOR_TILE_ZOOM, load_elevation_for_chunk, load_raster_tile_for_chunk,
         load_vector_tile_for_chunk,
@@ -12,7 +14,9 @@ use crate::{
         spawn_elevation_meshes,
     },
     lighting::{LightMeshes, redundant_airport_polygon},
-    material::{MapMaterialHandle, MapMeshHandle},
+    material::{
+        MapMaterialHandle, MapMeshHandle, building_textures, road_texture, roof_texture_scale,
+    },
     mesh::{BuildInstruction, Shape, spawn_stroke_mesh},
     theme::get_way_build_instruction_openfreemap_for_chunk,
 };
@@ -25,6 +29,7 @@ use bevy::{
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 use lyon::math::Point;
+use std::collections::HashMap;
 
 #[derive(Component)]
 pub struct ComputeTransform(pub Task<CommandQueue>);
@@ -47,29 +52,35 @@ pub struct OSMLight;
 #[derive(Component)]
 pub struct OSMBuildingLight;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 enum BuildingSurface {
     Default,
-    Facade,
+    Facade(usize),
+    Roof(usize),
 }
 
-fn merge_building_meshes(buildings: Vec<Mesh>, facades: Vec<Mesh>) -> Vec<(Mesh, BuildingSurface)> {
-    let mut merged = Vec::new();
-    for (meshes, surface) in [
-        (buildings, BuildingSurface::Default),
-        (facades, BuildingSurface::Facade),
-    ] {
-        let mut meshes = meshes.into_iter();
-        if let Some(mut first) = meshes.next() {
-            for other in meshes {
-                first
-                    .merge(&other)
-                    .expect("could not merge building meshes");
-            }
-            merged.push((first, surface));
+fn merge_building_meshes(buildings: Vec<(Mesh, BuildingSurface)>) -> Vec<(Mesh, BuildingSurface)> {
+    let mut merged: HashMap<BuildingSurface, Mesh> = HashMap::new();
+    for (mesh, surface) in buildings {
+        if let Some(existing) = merged.get_mut(&surface) {
+            existing
+                .merge(&mesh)
+                .expect("could not merge building meshes");
+        } else {
+            merged.insert(surface, mesh);
         }
     }
     merged
+        .into_iter()
+        .map(|(surface, mut mesh)| {
+            if surface != BuildingSurface::Default
+                && let Err(error) = mesh.generate_tangents()
+            {
+                warn!("Could not generate OSM building tangents: {error}");
+            }
+            (mesh, surface)
+        })
+        .collect()
 }
 
 pub fn insert_chunks_from_quadtree(
@@ -213,20 +224,22 @@ pub fn load_chunk(
 
     let thread_pool = AsyncComputeTaskPool::get();
     let building_material = map_materials.unknown_building.clone();
-    let facade_material = map_materials.textured_building.clone();
+    let facade_materials = map_materials.textured_facades.clone();
+    let roof_materials = map_materials.textured_roofs.clone();
+    let road_materials = map_materials.textured_roads.clone();
     let light_materials = map_materials.lights.clone();
     let window_material = map_materials.windows.clone();
     let strokes_visible = config.strokes_visible;
     let buildings_visible = config.buildings_visible;
     let lights_visible = config.lights_visible;
     let textured_buildings = config.textured_buildings;
+    let textured_surfaces = config.textured_surfaces;
     let vector_entity = commands.spawn_empty().id();
     let vector_chunk = chunk.clone();
 
     let vector_task = thread_pool.spawn(async move {
-        let mut computed_strokes: Vec<Mesh> = Vec::new();
-        let mut computed_buildings: Vec<Mesh> = Vec::new();
-        let mut computed_facades: Vec<Mesh> = Vec::new();
+        let mut computed_strokes: Vec<(Mesh, Option<usize>)> = Vec::new();
+        let mut computed_buildings: Vec<(Mesh, BuildingSurface)> = Vec::new();
         let mut lights = LightMeshes::default();
 
         for (tags, layer, source_polygon) in &mvt {
@@ -257,7 +270,12 @@ pub fn load_chunk(
             ) {
                 match a {
                     BuildInstruction::Light(_) => {}
-                    BuildInstruction::Stroke(stroke) if stroke.polygon.len() >= 2 => {
+                    BuildInstruction::Stroke(mut stroke) if stroke.polygon.len() >= 2 => {
+                        let road = textured_surfaces.then(|| road_texture(tags));
+                        let width = stroke.width * vector_chunk.get_size_in_meters().x;
+                        if road.is_some() {
+                            stroke.color = Color::WHITE;
+                        }
                         let mut mesh = spawn_stroke_mesh(stroke.polygon.clone(), stroke);
                         if let Some(VertexAttributeValues::Float32x3(positions)) =
                             mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
@@ -272,7 +290,41 @@ pub fn load_chunk(
                                     + 1.0;
                             }
                         }
-                        computed_strokes.push(mesh);
+                        if let Some(index) = road {
+                            let size = vector_chunk.get_size_in_meters().x;
+                            let length_scale = match index {
+                                4 => 4.0,
+                                5 | 6 => width.max(0.1),
+                                7 => (width * 4.0).max(0.1),
+                                8 => 6.0,
+                                _ => 12.0,
+                            };
+                            if let Some(VertexAttributeValues::Float32x2(uvs)) =
+                                mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
+                            {
+                                for uv in uvs {
+                                    if index == 4 || index == 8 {
+                                        uv[0] *= width / length_scale;
+                                    }
+                                    uv[1] *= size / length_scale;
+                                }
+                            }
+                            let count = mesh.count_vertices();
+                            mesh.insert_attribute(
+                                Mesh::ATTRIBUTE_NORMAL,
+                                vec![[0.0, 1.0, 0.0]; count],
+                            );
+                            if let Err(error) = mesh.generate_tangents() {
+                                warn!("Could not generate OSM road tangents: {error}");
+                            }
+                            if index == 7 {
+                                computed_strokes
+                                    .push((mesh.clone().translated_by(Vec3::Y * 0.02), Some(9)));
+                                computed_strokes
+                                    .push((mesh.clone().translated_by(Vec3::Y * 0.04), Some(10)));
+                            }
+                        }
+                        computed_strokes.push((mesh, road));
                     }
                     BuildInstruction::Building(building) => {
                         let building_polygon =
@@ -285,19 +337,47 @@ pub fn load_chunk(
                         .unwrap_or(0.0)
                             + building.offset_above_ground_level;
                         lights.building(&building.polygon, building.height, base, &vector_chunk);
-                        let mesh = if textured_buildings {
-                            computed_facades.push(
-                                build_facade_mesh(
-                                    &building_polygon,
-                                    vector_chunk.get_size_in_meters(),
-                                )
-                                .translated_by(Vec3::Y * base),
+                        if textured_buildings {
+                            let anchor = source_polygon[0];
+                            let overzoom =
+                                (vector_chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
+                            let mut seed = (anchor.x * 4096.0) as i32 as u32;
+                            seed =
+                                seed.wrapping_mul(0x9e3779b1) ^ (anchor.y * 4096.0) as i32 as u32;
+                            seed =
+                                seed.wrapping_mul(0x85ebca6b) ^ (vector_chunk.x >> overzoom) as u32;
+                            seed =
+                                seed.wrapping_mul(0xc2b2ae35) ^ (vector_chunk.y >> overzoom) as u32;
+                            seed ^= seed >> 16;
+                            let (wall, window, roof, has_windows) =
+                                building_textures(tags, building.height, seed as usize);
+                            let size = vector_chunk.get_size_in_meters();
+                            for (windows, index) in [(false, wall), (true, window)] {
+                                if let Some(mesh) =
+                                    build_facade_mesh(&building_polygon, size, windows, has_windows)
+                                {
+                                    computed_buildings.push((
+                                        mesh.translated_by(Vec3::Y * base),
+                                        BuildingSurface::Facade(index * 2 + (seed as usize % 2)),
+                                    ));
+                                }
+                            }
+                            let mesh = build_textured_roof_mesh(
+                                &building_polygon,
+                                size,
+                                roof_texture_scale(roof),
                             );
-                            build_roof_mesh(&building_polygon)
+                            computed_buildings.push((
+                                mesh.translated_by(Vec3::Y * base),
+                                BuildingSurface::Roof(roof),
+                            ));
                         } else {
-                            build_building_mesh(&building_polygon)
-                        };
-                        computed_buildings.push(mesh.translated_by(Vec3::Y * base));
+                            computed_buildings.push((
+                                build_building_mesh(&building_polygon)
+                                    .translated_by(Vec3::Y * base),
+                                BuildingSurface::Default,
+                            ));
+                        }
                     }
                     _ => {}
                 }
@@ -305,7 +385,7 @@ pub fn load_chunk(
         }
         let (lights, windows, floods) = lights.into_meshes();
 
-        let merged_buildings = merge_building_meshes(computed_buildings, computed_facades);
+        let merged_buildings = merge_building_meshes(computed_buildings);
 
         let mut command_queue = CommandQueue::default();
         command_queue.push(move |world: &mut World| {
@@ -322,9 +402,9 @@ pub fn load_chunk(
                 .get_mut(world)
                 .unwrap();
 
-            let stroke_handles: Vec<Handle<Mesh>> = computed_strokes
+            let stroke_handles: Vec<_> = computed_strokes
                 .into_iter()
-                .map(|m| meshes.add(m))
+                .map(|(mesh, road)| (meshes.add(mesh), road))
                 .collect();
 
             let building_handles: Vec<_> = merged_buildings
@@ -335,20 +415,23 @@ pub fn load_chunk(
                         warn!("Ignoring OSM building mesh without bounds");
                         return None;
                     };
-                    let material = if surface == BuildingSurface::Facade {
-                        facade_material.clone()
-                    } else {
-                        building_material.clone()
+                    let material = match surface {
+                        BuildingSurface::Default => building_material.clone(),
+                        BuildingSurface::Facade(index) => facade_materials[index].clone(),
+                        BuildingSurface::Roof(index) => roof_materials[index].clone(),
                     };
                     Some((Mesh3d(meshes.add(mesh)), bounds, material))
                 })
                 .collect();
 
-            for handle in stroke_handles {
+            for (handle, road) in stroke_handles {
                 let stroke = world
                     .spawn((
                         Mesh3d(handle),
-                        MeshMaterial3d(building_material.clone()),
+                        MeshMaterial3d(road.map_or_else(
+                            || building_material.clone(),
+                            |index| road_materials[index].clone(),
+                        )),
                         if strokes_visible {
                             Visibility::Visible
                         } else {
@@ -512,10 +595,27 @@ mod material_tests {
     #[test]
     fn building_meshes_keep_their_surface_materials() {
         let mesh = || Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default());
-        let with_facades = merge_building_meshes(vec![mesh()], vec![mesh()]);
-        assert_eq!(with_facades[0].1, BuildingSurface::Default);
-        assert_eq!(with_facades[1].1, BuildingSurface::Facade);
-        let untextured = merge_building_meshes(vec![mesh()], vec![]);
+        let with_facades = merge_building_meshes(vec![
+            (mesh(), BuildingSurface::Default),
+            (mesh(), BuildingSurface::Facade(0)),
+            (mesh(), BuildingSurface::Roof(1)),
+        ]);
+        assert!(
+            with_facades
+                .iter()
+                .any(|(_, surface)| *surface == BuildingSurface::Default)
+        );
+        assert!(
+            with_facades
+                .iter()
+                .any(|(_, surface)| *surface == BuildingSurface::Facade(0))
+        );
+        assert!(
+            with_facades
+                .iter()
+                .any(|(_, surface)| *surface == BuildingSurface::Roof(1))
+        );
+        let untextured = merge_building_meshes(vec![(mesh(), BuildingSurface::Default)]);
         assert_eq!(untextured.len(), 1);
         assert_eq!(untextured[0].1, BuildingSurface::Default);
     }

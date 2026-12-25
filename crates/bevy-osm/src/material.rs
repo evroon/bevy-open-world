@@ -11,6 +11,110 @@ use strum::IntoEnumIterator;
 
 use crate::{mesh::LightColor, osm_types::BuildingClass};
 
+pub const FACADE_TEXTURES: [&str; 9] = [
+    "glass",
+    "plaster_wall",
+    "plaster_window",
+    "brick_wall",
+    "brick_window",
+    "wood_wall",
+    "wood_window",
+    "block_wall",
+    "block_window",
+];
+pub const ROOF_TEXTURES: [&str; 12] = [
+    "generic1", "generic2", "generic3", "generic4", "tiles", "metal", "concrete", "thatch",
+    "eternit", "grass", "glass", "tar",
+];
+const ROAD_TEXTURES: [(&str, &str, &str); 11] = [
+    ("asphalt_road", "asphalt", "common"),
+    ("asphalt_unmarked_road", "asphalt", "common"),
+    ("concrete_road", "asphalt", "common"),
+    ("concrete_unmarked_road", "asphalt", "common"),
+    ("wood_road", "wood_road", "wood_road"),
+    ("dirt_road", "dirt_road", "dirt_road"),
+    ("sand_road", "sand_road", "sand_road"),
+    ("railway", "railway", "railway"),
+    ("cobblestone", "cobblestone", "common"),
+    ("railway_top", "railway", "railway"),
+    ("rail", "railway", "railway"),
+];
+
+pub(crate) fn road_texture(tags: &[crate::tag::Tag]) -> usize {
+    let tag = |key: &str| tags.iter().find(|t| t.key == key).map(|t| t.val.as_str());
+    if tag("class") == Some("rail") {
+        return 7;
+    }
+    let marked = matches!(tag("class"), Some("motorway" | "primary" | "trunk"));
+    match tag("surface") {
+        Some("concrete" | "concrete:plates") => {
+            if marked {
+                2
+            } else {
+                3
+            }
+        }
+        Some("wood") => 4,
+        Some("dirt" | "earth" | "ground" | "unpaved") => 5,
+        Some("sand") => 6,
+        Some("cobblestone" | "sett") => 8,
+        _ => {
+            if marked {
+                0
+            } else {
+                1
+            }
+        }
+    }
+}
+
+/// Returns the wall and window texture indices and the roof texture index.
+pub(crate) fn building_textures(
+    tags: &[crate::tag::Tag],
+    height: f32,
+    seed: usize,
+) -> (usize, usize, usize, bool) {
+    let tag = |key: &str| tags.iter().find(|t| t.key == key).map(|t| t.val.as_str());
+    let material = tag("building:material").or_else(|| tag("material"));
+    let (wall, window) = match material {
+        Some("glass" | "mirror") => (0, 0),
+        Some("brick") => (3, 4),
+        Some("wood") => (5, 6),
+        Some("cement_block" | "block") => (7, 8),
+        None if height >= 45.0 => (0, 0),
+        _ => (1, 2),
+    };
+    let roof = match tag("roof:material") {
+        Some("tiles" | "tile") => 4,
+        Some("metal") => 5,
+        Some("concrete") => 6,
+        Some("thatch") => 7,
+        Some("eternit") => 8,
+        Some("grass") => 9,
+        Some("glass") => 10,
+        Some("tar") => 11,
+        _ => seed % 4,
+    };
+    (wall, window, roof, tag("building:windows") != Some("no"))
+}
+
+pub(crate) fn roof_texture_scale(index: usize) -> Option<f32> {
+    [
+        None,
+        None,
+        None,
+        None,
+        Some(3.0),
+        Some(4.0),
+        Some(10.0),
+        Some(8.0),
+        Some(5.0),
+        Some(12.0),
+        Some(4.0),
+        Some(4.0),
+    ][index]
+}
+
 type Reflectance = f32;
 type Roughness = f32;
 pub trait MaterialForBuilding {
@@ -35,23 +139,140 @@ pub struct MapMaterialHandle {
     pub lights: HashMap<LightColor, Handle<StandardMaterial>>,
     pub windows: Handle<StandardMaterial>,
     pub unknown_building: Handle<StandardMaterial>,
-    pub textured_building: Handle<StandardMaterial>,
+    pub textured_facades: Vec<Handle<StandardMaterial>>,
+    pub textured_roofs: Vec<Handle<StandardMaterial>>,
+    pub textured_roads: Vec<Handle<StandardMaterial>>,
+    pub glowing_facades: Vec<Handle<StandardMaterial>>,
     pub unknown_building_roof: Handle<StandardMaterial>,
 }
 impl FromWorld for MapMaterialHandle {
     fn from_world(world: &mut World) -> Self {
-        let texture = world
-            .resource::<bevy::prelude::AssetServer>()
-            .load_builder()
-            .with_settings(|settings: &mut ImageLoaderSettings| {
-                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                    address_mode_u: ImageAddressMode::Repeat,
-                    address_mode_v: ImageAddressMode::Repeat,
+        let asset_server = world.resource::<bevy::prelude::AssetServer>();
+        let load = |path: String, srgb: bool| {
+            asset_server
+                .load_builder()
+                .with_settings(move |settings: &mut ImageLoaderSettings| {
+                    settings.is_srgb = srgb;
+                    settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        ..default()
+                    });
+                })
+                .load(path)
+        };
+        // streets.gl packs roughness/metallic in R/G; the converted maps use Bevy's G/B layout.
+        let facades: Vec<_> = FACADE_TEXTURES
+            .iter()
+            .map(|name| {
+                let prefix = if *name == "glass" {
+                    "textures/streets-gl/glass".to_owned()
+                } else {
+                    format!("textures/streets-gl/facades/{name}")
+                };
+                (
+                    load(format!("{prefix}_diffuse.png"), true),
+                    load(format!("{prefix}_normal.png"), false),
+                    load(format!("{prefix}_metallic_roughness.png"), false),
+                )
+            })
+            .collect();
+        let roof_textures: Vec<_> = ROOF_TEXTURES
+            .iter()
+            .map(|name| {
+                let prefix = format!("textures/streets-gl/roofs/{name}");
+                (
+                    load(format!("{prefix}_diffuse.png"), true),
+                    load(format!("{prefix}_normal.png"), false),
+                    load(
+                        format!(
+                            "textures/streets-gl/roofs/{}_metallic_roughness.png",
+                            if name.starts_with("generic") {
+                                "common"
+                            } else {
+                                name
+                            }
+                        ),
+                        false,
+                    ),
+                )
+            })
+            .collect();
+        let road_textures: Vec<_> = ROAD_TEXTURES
+            .iter()
+            .map(|(diffuse, normal, mask)| {
+                let prefix = "textures/streets-gl/surfaces";
+                (
+                    load(format!("{prefix}/{diffuse}_diffuse.png"), true),
+                    load(format!("{prefix}/{normal}_normal.png"), false),
+                    load(format!("{prefix}/{mask}_metallic_roughness.png"), false),
+                )
+            })
+            .collect();
+        let glass_glow = load("textures/streets-gl/glass_glow.png".into(), true);
+        let window_glow = [
+            load("textures/streets-gl/facades/window0_glow.png".into(), true),
+            load("textures/streets-gl/facades/window1_glow.png".into(), true),
+        ];
+        let mut standard_materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let mut textured_facades = Vec::new();
+        let mut glowing_facades = Vec::new();
+        for (index, (diffuse, normal, mask)) in facades.into_iter().enumerate() {
+            for window_glow in &window_glow {
+                let glow = match index {
+                    0 => Some(glass_glow.clone()),
+                    2 | 4 | 6 | 8 => Some(window_glow.clone()),
+                    _ => None,
+                };
+                let has_glow = glow.is_some();
+                let handle = standard_materials.add(StandardMaterial {
+                    base_color_texture: Some(diffuse.clone()),
+                    normal_map_texture: Some(normal.clone()),
+                    metallic_roughness_texture: Some(mask.clone()),
+                    metallic: 1.0,
+                    emissive_texture: glow,
+                    perceptual_roughness: 1.0,
                     ..default()
                 });
+                if has_glow {
+                    glowing_facades.push(handle.clone());
+                }
+                textured_facades.push(handle);
+            }
+        }
+        let textured_roofs = roof_textures
+            .into_iter()
+            .map(|(diffuse, normal, mask)| {
+                standard_materials.add(StandardMaterial {
+                    base_color_texture: Some(diffuse),
+                    normal_map_texture: Some(normal),
+                    metallic_roughness_texture: Some(mask),
+                    metallic: 1.0,
+                    perceptual_roughness: 1.0,
+                    ..default()
+                })
             })
-            .load("textures/streets-gl/glass_diffuse.png");
-        let mut standard_materials = world.resource_mut::<Assets<StandardMaterial>>();
+            .collect();
+        let textured_roads = road_textures
+            .into_iter()
+            .enumerate()
+            .map(|(index, (diffuse, normal, mask))| {
+                standard_materials.add(StandardMaterial {
+                    base_color_texture: Some(diffuse),
+                    normal_map_texture: Some(normal),
+                    metallic_roughness_texture: Some(mask),
+                    metallic: 1.0,
+                    perceptual_roughness: 1.0,
+                    alpha_mode: if matches!(index, 5 | 6 | 9 | 10) {
+                        bevy::prelude::AlphaMode::Blend
+                    } else {
+                        bevy::prelude::AlphaMode::Opaque
+                    },
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .collect();
 
         let roof_color = Color::linear_rgb(0.3, 0.3, 0.2);
         let roof = standard_materials.add(StandardMaterial {
@@ -113,11 +334,10 @@ impl FromWorld for MapMaterialHandle {
         });
 
         Self {
-            textured_building: standard_materials.add(StandardMaterial {
-                base_color_texture: Some(texture),
-                perceptual_roughness: 0.6,
-                ..default()
-            }),
+            textured_facades,
+            textured_roofs,
+            textured_roads,
+            glowing_facades,
             windows: standard_materials.add(StandardMaterial {
                 base_color: Color::WHITE,
                 emissive: LinearRgba::rgb(8.0, 4.5, 1.5),
@@ -244,5 +464,56 @@ impl FromWorld for MapMeshHandle {
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let light = meshes.add(Cuboid::from_size(Vec3::new(0.003, 5.0, 0.003)));
         Self { light }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tag::Tag;
+
+    #[test]
+    fn building_material_tags_and_fallbacks_select_textures() {
+        let tags = vec![
+            Tag {
+                key: "building:material".into(),
+                val: "brick".into(),
+            },
+            Tag {
+                key: "roof:material".into(),
+                val: "tiles".into(),
+            },
+            Tag {
+                key: "building:windows".into(),
+                val: "no".into(),
+            },
+        ];
+        assert_eq!(building_textures(&tags, 100.0, 7), (3, 4, 4, false));
+        assert_eq!(building_textures(&[], 10.0, 3), (1, 2, 3, true));
+        assert_eq!(building_textures(&[], 50.0, 0), (0, 0, 0, true));
+        assert_eq!(roof_texture_scale(4), Some(3.0));
+        assert_eq!(roof_texture_scale(0), None);
+    }
+
+    #[test]
+    fn roads_select_surface_and_railway_textures() {
+        let tag = |key: &str, val: &str| Tag {
+            key: key.into(),
+            val: val.into(),
+        };
+        assert_eq!(road_texture(&[tag("class", "primary")]), 0);
+        assert_eq!(road_texture(&[tag("class", "minor")]), 1);
+        assert_eq!(
+            road_texture(&[tag("class", "primary"), tag("surface", "concrete")]),
+            2
+        );
+        assert_eq!(
+            road_texture(&[tag("class", "minor"), tag("surface", "wood")]),
+            4
+        );
+        assert_eq!(
+            road_texture(&[tag("class", "rail"), tag("surface", "wood")]),
+            7
+        );
     }
 }

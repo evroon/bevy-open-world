@@ -47,6 +47,6 @@ Currently includes:
 
 ## Resources
 
-The building facade texture is from [streets.gl](https://github.com/StrandedKitty/streets-gl) (MIT license).
+Assets from [streets.gl](https://github.com/StrandedKitty/streets-gl) are used under the MIT license.
 
 See [CREDITS.md](CREDITS.md) for which resources where used.
