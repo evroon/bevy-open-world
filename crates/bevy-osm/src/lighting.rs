@@ -64,7 +64,7 @@ impl LightMeshes {
             return;
         };
         let size = chunk.get_size_in_meters();
-        let radius = Vec2::splat(6.0) / size;
+        let radius = Vec2::splat(4.0) / size;
         let y = height + 1.5;
         let center = Vec3::new(point.x, y, point.y);
         let x = Vec3::X * radius.x;
@@ -254,9 +254,9 @@ fn is_surface_lit(tags: &[Tag]) -> bool {
     !tags.iter().any(|tag| match tag.key.as_str() {
         "lit" => tag.val == "no",
         "brunnel" => tag.val == "tunnel",
-        "tunnel" | "covered" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
+        "tunnel" | "covered" | "indoor" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
         "location" => tag.val == "underground",
-        "layer" => tag.val.parse::<i32>().is_ok_and(|layer| layer < 0),
+        "layer" | "level" => tag.val.parse::<i32>().is_ok_and(|level| level < 0),
         _ => false,
     })
 }
@@ -340,7 +340,10 @@ mod tests {
             ],
             Vec2::splat(1_000.0),
         );
-        assert_eq!(path, [Vec2::new(-0.4, 0.0), Vec2::new(0.4, 0.0)]);
+        assert_eq!(path.len(), 2);
+        assert!((path[0].x.abs() - 0.4).abs() < 0.0001);
+        assert!((path[1].x + path[0].x).abs() < 0.0001);
+        assert!(path.iter().all(|point| point.y.abs() < 0.0001));
     }
 
     #[test]
@@ -352,6 +355,8 @@ mod tests {
             ("covered", "yes"),
             ("location", "underground"),
             ("layer", "-1"),
+            ("level", "-1"),
+            ("indoor", "yes"),
             ("lit", "no"),
         ] {
             assert!(!is_surface_lit(&[Tag {

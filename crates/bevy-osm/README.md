@@ -28,7 +28,7 @@ Jetway lights require jetway geometry; the current OpenMapTiles aeroway schema
 does not provide it, so they cannot be shown with the default tile source.
 Light sizes are exaggerated for visibility at map scale. Night screenshots use
 HDR and bloom; other cameras need HDR, tonemapping and bloom to show the glow.
-Underground segments are excluded when the source includes tunnel, covered,
-underground location or negative layer metadata.
+Underground or indoor segments are excluded when the source includes tunnel,
+covered, indoor, underground location or negative layer/level metadata.
 Building façades receive simulated illuminated windows inspired by
 [streets.gl](https://github.com/StrandedKitty/streets-gl).

@@ -182,16 +182,16 @@ impl FromWorld for MapMaterialHandle {
             .into_iter()
             .chain(
                 [
-                    (LightColor::Motorway, LinearRgba::rgb(20.0, 15.0, 9.0)),
-                    (LightColor::Arterial, LinearRgba::rgb(15.0, 9.0, 3.5)),
-                    (LightColor::Local, LinearRgba::rgb(9.0, 3.8, 1.0)),
-                    (LightColor::Rail, LinearRgba::rgb(7.0, 8.0, 10.0)),
-                    (LightColor::RunwayCenter, LinearRgba::rgb(18.0, 19.0, 20.0)),
-                    (LightColor::RunwayEdge, LinearRgba::rgb(13.0, 14.0, 15.0)),
-                    (LightColor::Approach, LinearRgba::rgb(24.0, 23.0, 21.0)),
-                    (LightColor::TaxiwayCenter, LinearRgba::rgb(1.0, 13.0, 3.0)),
-                    (LightColor::TaxiwayEdge, LinearRgba::rgb(0.7, 2.0, 14.0)),
-                    (LightColor::Jetway, LinearRgba::rgb(11.0, 10.0, 8.0)),
+                    (LightColor::Motorway, LinearRgba::rgb(7.0, 4.5, 2.5)),
+                    (LightColor::Arterial, LinearRgba::rgb(5.5, 3.0, 1.2)),
+                    (LightColor::Local, LinearRgba::rgb(3.5, 1.4, 0.35)),
+                    (LightColor::Rail, LinearRgba::rgb(2.5, 3.0, 4.0)),
+                    (LightColor::RunwayCenter, LinearRgba::rgb(8.0, 8.5, 9.0)),
+                    (LightColor::RunwayEdge, LinearRgba::rgb(6.0, 6.5, 7.0)),
+                    (LightColor::Approach, LinearRgba::rgb(10.0, 9.5, 8.5)),
+                    (LightColor::TaxiwayCenter, LinearRgba::rgb(0.15, 5.0, 0.5)),
+                    (LightColor::TaxiwayEdge, LinearRgba::rgb(0.1, 0.6, 5.0)),
+                    (LightColor::Jetway, LinearRgba::rgb(4.5, 4.0, 3.0)),
                 ]
                 .into_iter()
                 .map(|(color, emissive)| {
