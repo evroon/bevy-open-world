@@ -274,13 +274,13 @@ pub fn get_way_build_instruction_openfreemap(
             | LayerClass::TransportationName
             | LayerClass::WaterName
             | LayerClass::Boundary
-            | LayerClass::Building
             | LayerClass::AerodromeLabel
             | LayerClass::Housenumber
             | LayerClass::Poi(_)
             | LayerClass::Park => {
                 return vec![BuildInstruction::None];
             }
+            LayerClass::Building => {}
             LayerClass::Unknown => {
                 warn!("Unknown class found [{layer_name:?}]: {:?}", tag.val);
                 return vec![BuildInstruction::None];
@@ -312,5 +312,38 @@ pub fn get_way_build_instruction_openfreemap(
             })]
         }
         _ => vec![BuildInstruction::None],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn building_features_with_class_tags_produce_building_instructions() {
+        let instructions = get_way_build_instruction_openfreemap(
+            vec![
+                Tag {
+                    key: "class".into(),
+                    val: "building".into(),
+                },
+                Tag {
+                    key: "render_height".into(),
+                    val: "12".into(),
+                },
+            ],
+            OMTLayer::Building,
+            vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(1.0, 0.0),
+                Point2D::new(1.0, 1.0),
+                Point2D::new(0.0, 1.0),
+            ],
+            &Image::default(),
+        );
+
+        assert!(
+            matches!(&instructions[..], [BuildInstruction::Building(building)] if building.height == 12.0)
+        );
     }
 }

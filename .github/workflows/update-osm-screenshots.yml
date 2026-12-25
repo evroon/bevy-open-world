@@ -14,6 +14,7 @@ on:
       - crates/bevy-osm/src/cache.rs
       - crates/bevy-osm/src/chunk.rs
       - crates/bevy-osm/src/location.rs
+      - crates/bevy-osm/src/theme.rs
 
 permissions:
   contents: write
@@ -38,7 +39,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-osm-screenshots-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-osm-screenshots
 
       - uses: actions-rs/toolchain@v1
         with:

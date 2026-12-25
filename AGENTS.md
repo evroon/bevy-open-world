@@ -17,8 +17,9 @@
   xvfb-run -a cargo test --all-features --workspace
   ```
 - For the offline screenshot regression, run `xvfb-run -a cargo test --test screenshot`. It compares a deterministic simple scene; do not add OSM or raster requests to that test.
+- Keep the screenshot test on `ubuntu-24.04`: newer `ubuntu-latest` images changed Mesa/llvmpipe enough to exceed the test's 2% image-error tolerance.
 - Generate map images with `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.png --flat-elevation`; use `amsterdam` or `schiphol` for the other views. The OSM workflow uses flat elevation when elevation tiles are unavailable.
-- Keep the quadtree root centered at the requested coordinate within its coarse tile; centering every root at zero makes different locations in the same parent tile render the same area. Wait for required map chunks/assets before capturing, and visually inspect generated images.
+- Keep the quadtree root centered at the requested coordinate within its coarse tile; centering every root at zero makes different locations in the same parent tile render the same area. Building features with a `class` tag must pass through to the `OMTLayer::Building` handler. Wait for required map chunks/assets before capturing, and visually inspect generated images.
 
 ## Copilot sessions and networked rendering
 
