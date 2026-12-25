@@ -41,7 +41,11 @@ struct Options {
     output: PathBuf,
     settle_time: Duration,
     flat_elevation: bool,
+    night: bool,
 }
+
+#[derive(Resource)]
+struct NightMode(bool);
 
 #[derive(Resource)]
 struct ScreenshotOptions {
@@ -69,9 +73,19 @@ fn main() {
         output,
         settle_time,
         flat_elevation,
+        night,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
+    app.insert_resource(NightMode(night));
+    if night {
+        app.insert_resource(AmbientLight {
+            color: Color::WHITE,
+            brightness: 2.0,
+            ..default()
+        })
+        .insert_resource(ClearColor(Color::srgb(0.005, 0.008, 0.02)));
+    }
     app.insert_resource(ScreenshotOptions {
         output,
         settle_time,
@@ -113,6 +127,8 @@ fn main() {
             app.insert_resource(OSMConfig {
                 location,
                 ui_visible: false,
+                lights_visible: night,
+                strokes_visible: true,
                 ..default()
             })
             .add_plugins((OSMPlugin, EguiPlugin::default()));
@@ -140,6 +156,7 @@ fn parse_args() -> Result<Options, String> {
     let mut output = None;
     let mut settle_seconds = 1.0_f64;
     let mut flat_elevation = false;
+    let mut night = false;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -148,7 +165,7 @@ fn parse_args() -> Result<Options, String> {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol] \
-                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation]"
+                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night]"
                 );
                 process::exit(0);
             }
@@ -180,6 +197,7 @@ fn parse_args() -> Result<Options, String> {
                 }
             }
             "--flat-elevation" => flat_elevation = true,
+            "--night" => night = true,
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
@@ -189,6 +207,9 @@ fn parse_args() -> Result<Options, String> {
         "simple" => Scene::Simple,
         _ => return Err(format!("Unsupported scene: {scene_name}")),
     };
+    if night && !matches!(scene, Scene::Osm) {
+        return Err("--night can only be used with the osm scene".into());
+    }
     let location = match location_name.as_str() {
         "monaco" => Location::Monaco,
         "amsterdam" => Location::Amsterdam,
@@ -196,7 +217,10 @@ fn parse_args() -> Result<Options, String> {
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     let output = output.unwrap_or_else(|| match scene {
-        Scene::Osm => PathBuf::from(format!(".github/screenshots/{location_name}.jpg")),
+        Scene::Osm => {
+            let suffix = if night { "-night" } else { "" };
+            PathBuf::from(format!(".github/screenshots/{location_name}{suffix}.jpg"))
+        }
         Scene::Simple => PathBuf::from(".github/screenshots/simple-scene.png"),
     });
     if !matches!(
@@ -218,6 +242,7 @@ fn parse_args() -> Result<Options, String> {
         output,
         settle_time: Duration::from_secs_f64(settle_seconds),
         flat_elevation,
+        night,
     })
 }
 
@@ -294,7 +319,7 @@ fn spawn_simple_camera(mut commands: Commands) {
     ));
 }
 
-fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
+fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<NightMode>) {
     let overview = |viewport_height| {
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical { viewport_height },
@@ -313,6 +338,11 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
             Vec3::new(-2_000.0, 0.0, -950.0),
             Vec3::new(0.0, 2_250.0, 650.0),
             overview(11_500.0),
+        ),
+        Location::Monaco => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 2_300.0, 2_300.0),
+            overview(3_200.0),
         ),
         _ => (
             Vec3::ZERO,
@@ -333,7 +363,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
     commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: false,
-            illuminance: 12_000.0,
+            illuminance: if night.0 { 0.0 } else { 12_000.0 },
             ..default()
         },
         Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
