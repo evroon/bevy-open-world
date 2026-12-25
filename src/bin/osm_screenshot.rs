@@ -79,7 +79,7 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(NightMode(night));
     if night {
-        app.insert_resource(AmbientLight {
+        app.insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
             brightness: 2.0,
             ..default()
