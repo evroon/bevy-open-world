@@ -99,7 +99,7 @@ pub fn get_root_chunk_for_location(location: &Location) -> QuadTreeNode {
     let origin = location.get_world_center();
     let chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, 9);
     let area_meters = chunk.get_area_in_meters(location.get_world_center());
-    QuadTreeNode::new(Vec2::ZERO, area_meters.size(), chunk.x, chunk.y)
+    QuadTreeNode::new(area_meters.center(), area_meters.size(), chunk.x, chunk.y)
 }
 
 pub fn get_chunk_for_coord(lat_deg: f64, lon_deg: f64, zoom: i8) -> Chunk {
@@ -199,6 +199,16 @@ mod tests {
         let northwest = get_lat_lon(0.0, 0.0, 0);
         assert_float_eq(northwest.0, 85.051125);
         assert_float_eq(northwest.1, -180.0);
+    }
+
+    #[test]
+    fn root_quadtree_is_centered_on_each_location() {
+        let amsterdam = get_root_chunk_for_location(&Location::Amsterdam);
+        let schiphol = get_root_chunk_for_location(&Location::Schiphol);
+
+        assert!(amsterdam.rect.contains(Vec2::ZERO));
+        assert!(schiphol.rect.contains(Vec2::ZERO));
+        assert_ne!(amsterdam.rect.center(), schiphol.rect.center());
     }
 
     #[test]

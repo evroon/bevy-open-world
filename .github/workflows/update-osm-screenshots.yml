@@ -12,6 +12,7 @@ on:
       - .github/workflows/update-osm-screenshots.yml
       - src/bin/osm_screenshot.rs
       - crates/bevy-osm/src/cache.rs
+      - crates/bevy-osm/src/chunk.rs
       - crates/bevy-osm/src/location.rs
 
 permissions:
