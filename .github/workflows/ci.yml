@@ -22,7 +22,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-stable-test
+          # Compiled artifacts in target/ depend on the runner's glibc.
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
 
       - uses: actions-rs/toolchain@v1
         with:
