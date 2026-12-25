@@ -22,9 +22,8 @@ use bevy_osm::{
     load_data::FlatElevation, location::Location,
 };
 use bevy_terrain::{
-    WaterPlugin,
     camera::{get_camera_bundle_for_open_world, setup_lighting_for_open_world},
-    quadtree::ChunkLoaded,
+    quadtree::{ChunkLoaded, QuadTreeNodeComponent},
 };
 
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -113,8 +112,11 @@ fn main() {
                     ui_visible: false,
                     ..default()
                 })
-                .add_plugins((OSMPlugin, EguiPlugin::default(), WaterPlugin))
-                .add_systems(Startup, (setup_lighting_for_open_world, spawn_camera))
+                .add_plugins((OSMPlugin, EguiPlugin::default()));
+            if !flat_elevation {
+                app.add_plugins(bevy_terrain::WaterPlugin);
+            }
+            app.add_systems(Startup, (setup_lighting_for_open_world, spawn_camera))
                 .add_systems(Update, capture_screenshot);
         }
         Scene::Simple => {
@@ -304,6 +306,7 @@ fn capture_screenshot(
     loading_chunks: Query<(), (With<Chunk>, Without<ChunkLoaded>)>,
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
+    pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
 ) {
     options.elapsed += time.delta();
 
@@ -315,7 +318,10 @@ fn capture_screenshot(
         return;
     }
 
-    let ready = !loaded_chunks.is_empty() && loading_chunks.is_empty() && vector_tasks.is_empty();
+    let ready = !loaded_chunks.is_empty()
+        && loading_chunks.is_empty()
+        && vector_tasks.is_empty()
+        && pending_chunks.is_empty();
     if ready {
         options.settled += time.delta();
     } else {
