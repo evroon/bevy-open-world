@@ -45,9 +45,22 @@ pub(crate) struct LightMeshes {
 
 impl LightMeshes {
     fn ground_light(&mut self, color: LightColor, point: Vec2, chunk: &Chunk, heightmap: &Image) {
-        let Some(height) =
-            get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)
-        else {
+        self.add_ground_light(color, point, point, chunk, heightmap);
+    }
+
+    fn add_ground_light(
+        &mut self,
+        color: LightColor,
+        point: Vec2,
+        elevation_point: Vec2,
+        chunk: &Chunk,
+        heightmap: &Image,
+    ) {
+        let Some(height) = get_elevation_for_chunk(
+            Vec3::new(elevation_point.x, 0.0, elevation_point.y),
+            heightmap,
+            chunk,
+        ) else {
             return;
         };
         let size = chunk.get_size_in_meters();
@@ -157,13 +170,31 @@ impl LightMeshes {
                     continue;
                 }
                 let direction = ((end - next) * size).normalize_or_zero();
+                if direction == Vec2::ZERO {
+                    continue;
+                }
+                let perpendicular = Vec2::new(-direction.y, direction.x);
                 for step in 1..=30 {
-                    self.ground_light(
+                    let point = end + direction * (step as f32 * 30.0) / size;
+                    self.add_ground_light(
                         LightColor::White,
-                        end + direction * (step as f32 * 30.0) / size,
+                        point,
+                        point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
                         chunk,
                         heightmap,
                     );
+                    if step == 10 {
+                        for offset in [-12.0, -6.0, 6.0, 12.0] {
+                            let point = point + perpendicular * offset / size;
+                            self.add_ground_light(
+                                LightColor::White,
+                                point,
+                                point.clamp(Vec2::splat(-0.499), Vec2::splat(0.499)),
+                                chunk,
+                                heightmap,
+                            );
+                        }
+                    }
                 }
             }
         }
