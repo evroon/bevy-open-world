@@ -9,13 +9,15 @@
     pbr_deferred_functions::deferred_output,
     prepass_io::{VertexOutput, FragmentOutput},
 }
+#import bevy_render::globals::Globals
+@group(0) @binding(1) var<uniform> globals: Globals;
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::globals,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 }
 #endif
-#import bevy_render::globals::Globals
 
 // Parameters to the water shader.
 struct WaterSettings {
@@ -27,8 +29,6 @@ struct WaterSettings {
     // How high the waves are in each octave.
     octave_strengths: vec4<f32>,
 }
-
-@group(0) @binding(1) var<uniform> globals: Globals;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var water_normals_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var water_normals_sampler: sampler;
