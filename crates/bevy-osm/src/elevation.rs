@@ -13,6 +13,7 @@ use bevy_terrain::{
 };
 
 use crate::{
+    cache::MAX_ELEVATION_TILE_ZOOM,
     chunk::Chunk,
     config::{OSMConfig, RasterTileSource},
 };
@@ -32,12 +33,37 @@ pub fn elevation_color_to_height_meters(c: Color) -> f32 {
 }
 
 pub fn get_elevation_local(image: &Image, local_coords: IVec2) -> f32 {
+    get_elevation_at_pixel(image, local_elevation_pixel(local_coords, 1, IVec2::ZERO))
+}
+
+pub fn get_elevation_local_for_chunk(image: &Image, local_coords: IVec2, chunk: &Chunk) -> f32 {
+    get_elevation_at_pixel(image, chunk_elevation_pixel(local_coords, chunk))
+}
+
+fn chunk_elevation_pixel(local_coords: IVec2, chunk: &Chunk) -> IVec2 {
+    let overzoom = (chunk.z as u8).saturating_sub(MAX_ELEVATION_TILE_ZOOM);
+    let factor = 1_i32 << overzoom;
+    let subtile = IVec2::new(chunk.x.rem_euclid(factor), chunk.y.rem_euclid(factor));
+    local_elevation_pixel(local_coords, factor, subtile)
+}
+
+fn local_elevation_pixel(local_coords: IVec2, factor: i32, subtile: IVec2) -> IVec2 {
+    let sample_pixel = |local: i32, offset: i32| {
+        ((offset * TILE_VERTEX_COUNT + local) * DOWNSAMPLE_FACTOR + factor / 2) / factor
+    };
+    IVec2::new(
+        sample_pixel(local_coords.x, subtile.x),
+        sample_pixel(local_coords.y, subtile.y),
+    )
+}
+
+fn get_elevation_at_pixel(image: &Image, pixel: IVec2) -> f32 {
     elevation_color_to_height_meters(
         image
             .get_color_at(
                 // Clamp to border
-                (DOWNSAMPLE_FACTOR * local_coords.x).clamp(0, TILE_PIXEL_COUNT - 1) as u32,
-                (DOWNSAMPLE_FACTOR * local_coords.y).clamp(0, TILE_PIXEL_COUNT - 1) as u32,
+                pixel.x.clamp(0, TILE_PIXEL_COUNT - 1) as u32,
+                pixel.y.clamp(0, TILE_PIXEL_COUNT - 1) as u32,
             )
             .unwrap(),
     )
@@ -80,7 +106,7 @@ pub fn spawn_elevation_meshes(
         .map(|(x_local, y_local, ..)| {
             (
                 (x_local, y_local),
-                get_elevation_local(heightmap, IVec2::new(x_local, y_local)),
+                get_elevation_local_for_chunk(heightmap, IVec2::new(x_local, y_local), &chunk),
             )
         })
         .collect::<HeightMap>();
@@ -103,4 +129,34 @@ pub fn spawn_elevation_meshes(
         .id();
     commands.entity(entity).insert(ChunkLoaded);
     commands.entity(entity).add_child(mesh);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overzoomed_chunks_sample_their_subtile_of_the_mapterhorn_parent() {
+        let chunk = Chunk {
+            x: 4_263,
+            y: 2_991,
+            z: 13,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::ZERO, &chunk),
+            IVec2::splat(256)
+        );
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::splat(63), &chunk),
+            IVec2::splat(508)
+        );
+        assert_eq!(
+            crate::cache::mapterhorn_tile_for_chunk((chunk.z as u8, chunk.x, chunk.y)),
+            (12, 2_131, 1_495)
+        );
+    }
 }

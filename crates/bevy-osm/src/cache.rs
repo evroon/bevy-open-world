@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 const ELEVATION_BASE_URL: &str = "https://tiles.mapterhorn.com";
 const VECTOR_TILES_BASE_URL: &str = "https://tiles.openfreemap.org/planet/20260621_080001_pt";
+pub(crate) const MAX_ELEVATION_TILE_ZOOM: u8 = 12;
 
 fn get_token_cache_path(source: &RasterTileSource) -> String {
     let name = source.get_name();
@@ -93,9 +94,14 @@ pub fn load_elevation_for_chunk(
     zxy: (u8, i32, i32),
     asset_server: &Res<AssetServer>,
 ) -> Handle<Image> {
-    let (z, x, y) = zxy;
+    let (z, x, y) = mapterhorn_tile_for_chunk(zxy);
     let url = format!("{ELEVATION_BASE_URL}/{z}/{x}/{y}.webp");
     asset_server.load(url)
+}
+
+pub(crate) fn mapterhorn_tile_for_chunk((z, x, y): (u8, i32, i32)) -> (u8, i32, i32) {
+    let overzoom = z.saturating_sub(MAX_ELEVATION_TILE_ZOOM);
+    (z - overzoom, x >> overzoom, y >> overzoom)
 }
 
 pub(crate) const MAX_VECTOR_TILE_ZOOM: u8 = 14;

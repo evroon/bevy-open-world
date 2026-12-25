@@ -345,7 +345,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>, night: Res<Night
         ),
         Location::Monaco => (
             Vec3::ZERO,
-            Vec3::new(0.0, 12_000.0, 12_000.0),
+            Vec3::new(0.0, 2_300.0, 2_300.0),
             overview(3_200.0),
         ),
         _ => (

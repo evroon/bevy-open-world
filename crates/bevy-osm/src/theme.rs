@@ -4,7 +4,8 @@ use bevy::{color::Color, image::Image, log::warn, math::Vec3};
 use lyon::geom::euclid::{Point2D, UnknownUnit};
 
 use crate::{
-    load_data::get_elevation,
+    chunk::Chunk,
+    load_data::{get_elevation, get_elevation_for_chunk},
     mesh::{BuildingInstruction, Layer, LightColor, LightInstruction},
     osm_types::BuildingClass,
     schema::{
@@ -16,12 +17,17 @@ use crate::{
 
 use super::mesh::{BuildInstruction, FillInstruction, StrokeInstruction};
 
-fn snap_to_heightmap(center: Point2D<f32, UnknownUnit>, heightmap: &Image) -> Vec3 {
-    Vec3::new(
-        center.x,
-        get_elevation(Vec3::new(center.x, 0.0, center.y), heightmap).unwrap_or(0.0) + 2.0,
-        center.y,
-    )
+fn snap_to_heightmap(
+    center: Point2D<f32, UnknownUnit>,
+    heightmap: &Image,
+    chunk: Option<&Chunk>,
+) -> Vec3 {
+    let translation = Vec3::new(center.x, 0.0, center.y);
+    let elevation = chunk.map_or_else(
+        || get_elevation(translation, heightmap),
+        |chunk| get_elevation_for_chunk(translation, heightmap, chunk),
+    );
+    Vec3::new(center.x, elevation.unwrap_or(0.0) + 2.0, center.y)
 }
 
 pub fn get_way_build_instruction_openfreemap(
@@ -29,6 +35,26 @@ pub fn get_way_build_instruction_openfreemap(
     layer_name: OMTLayer,
     polygon: Vec<Point2D<f32, UnknownUnit>>,
     heightmap: &Image,
+) -> Vec<BuildInstruction> {
+    get_way_build_instruction_openfreemap_inner(tags, layer_name, polygon, heightmap, None)
+}
+
+pub fn get_way_build_instruction_openfreemap_for_chunk(
+    tags: Vec<Tag>,
+    layer_name: OMTLayer,
+    polygon: Vec<Point2D<f32, UnknownUnit>>,
+    heightmap: &Image,
+    chunk: &Chunk,
+) -> Vec<BuildInstruction> {
+    get_way_build_instruction_openfreemap_inner(tags, layer_name, polygon, heightmap, Some(chunk))
+}
+
+fn get_way_build_instruction_openfreemap_inner(
+    tags: Vec<Tag>,
+    layer_name: OMTLayer,
+    polygon: Vec<Point2D<f32, UnknownUnit>>,
+    heightmap: &Image,
+    chunk: Option<&Chunk>,
 ) -> Vec<BuildInstruction> {
     if let Some(tag) = tags.iter().find(|x| x.key == "class") {
         match parse_class(&layer_name, &tag.val) {
@@ -106,7 +132,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::linear_rgb(0.3, 0.3, 0.3),
@@ -124,7 +150,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::linear_rgb(0.3, 0.3, 0.3),
@@ -139,7 +165,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Orange,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::linear_rgb(0.3, 0.3, 0.3),
@@ -152,7 +178,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::linear_rgb(1.0, 0.2, 0.2),
@@ -167,7 +193,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::White,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::BLACK,
@@ -182,7 +208,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Orange,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Stroke(StrokeInstruction {
                         color: Color::linear_rgb(0.3, 0.3, 0.3),
@@ -219,7 +245,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Red,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Fill(FillInstruction {
                         color: Color::BLACK,
@@ -232,7 +258,7 @@ pub fn get_way_build_instruction_openfreemap(
                 return vec![
                     BuildInstruction::Light(LightInstruction {
                         color: LightColor::Blue,
-                        trans: snap_to_heightmap(polygon[0], heightmap),
+                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
                     }),
                     BuildInstruction::Fill(FillInstruction {
                         color: Color::linear_rgb(0.3, 0.3, 0.3),

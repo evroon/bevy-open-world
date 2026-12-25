@@ -7,10 +7,13 @@ use crate::{
     },
     chunk::Chunk,
     config::OSMConfig,
-    elevation::{TILE_VERTEX_COUNT, get_elevation_local, spawn_elevation_meshes},
+    elevation::{
+        TILE_VERTEX_COUNT, get_elevation_local, get_elevation_local_for_chunk,
+        spawn_elevation_meshes,
+    },
     material::{MapMaterialHandle, MapMeshHandle},
     mesh::{BuildInstruction, Shape, spawn_stroke_mesh},
-    theme::get_way_build_instruction_openfreemap,
+    theme::get_way_build_instruction_openfreemap_for_chunk,
 };
 use bevy::{
     camera::primitives::MeshAabb,
@@ -107,6 +110,19 @@ pub fn get_elevation(translation: Vec3, heightmap: &Image) -> Option<f32> {
     Some(get_elevation_local(heightmap, local_coords))
 }
 
+pub fn get_elevation_for_chunk(translation: Vec3, heightmap: &Image, chunk: &Chunk) -> Option<f32> {
+    if !Rect::from_center_size(Vec2::ZERO, Vec2::ONE).contains(translation.xz()) {
+        return None;
+    }
+    let local_coords =
+        ((Vec2::new(0.5, 0.5) + translation.xz()) * TILE_VERTEX_COUNT as f32).as_ivec2();
+    Some(get_elevation_local_for_chunk(
+        heightmap,
+        local_coords,
+        chunk,
+    ))
+}
+
 fn overzoom_polygon(polygon: &mut [Point], chunk: &Chunk) -> bool {
     let overzoom = (chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
     if overzoom == 0 {
@@ -176,7 +192,13 @@ pub fn load_chunk(
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
                 continue;
             }
-            for a in get_way_build_instruction_openfreemap(tags, layer, polygon, &heightmap) {
+            for a in get_way_build_instruction_openfreemap_for_chunk(
+                tags,
+                layer,
+                polygon,
+                &heightmap,
+                &vector_chunk,
+            ) {
                 match a {
                     BuildInstruction::Light(light) => {
                         lights.push(light);
@@ -191,9 +213,10 @@ pub fn load_chunk(
                         computed_buildings.push(
                             mesh.translated_by(
                                 Vec3::Y
-                                    * (get_elevation(
+                                    * (get_elevation_for_chunk(
                                         building_polygon.get_translation(),
                                         &heightmap,
+                                        &vector_chunk,
                                     )
                                     .unwrap_or(0.0)
                                         + building.offset_above_ground_level),
