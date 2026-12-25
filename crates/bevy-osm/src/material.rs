@@ -32,6 +32,7 @@ pub struct MapMaterialHandle {
     pub roofs: HashMap<BuildingClass, Handle<StandardMaterial>>,
     pub walls: HashMap<BuildingClass, Handle<StandardMaterial>>,
     pub lights: HashMap<LightColor, Handle<StandardMaterial>>,
+    pub windows: Handle<StandardMaterial>,
     pub unknown_building: Handle<StandardMaterial>,
     pub unknown_building_roof: Handle<StandardMaterial>,
 }
@@ -99,6 +100,12 @@ impl FromWorld for MapMaterialHandle {
         });
 
         Self {
+            windows: standard_materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                emissive: LinearRgba::rgb(8.0, 4.5, 1.5),
+                cull_mode: None,
+                ..default()
+            }),
             roof,
             roofs,
             walls,

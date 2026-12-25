@@ -4,6 +4,7 @@ pub mod cache;
 pub mod chunk;
 pub mod config;
 pub mod elevation;
+mod lighting;
 pub mod load_data;
 pub mod location;
 pub mod material;
@@ -22,8 +23,8 @@ use crate::{
     chunk::{get_chunk_for_coord, get_root_chunk_for_location},
     config::OSMConfig,
     load_data::{
-        OSMBuilding, OSMLight, OSMStroke, handle_vector_tasks, insert_chunks_from_quadtree,
-        load_unloaded_chunks,
+        OSMBuilding, OSMBuildingLight, OSMLight, OSMStroke, handle_vector_tasks,
+        insert_chunks_from_quadtree, load_unloaded_chunks,
     },
     material::{MapMaterialHandle, MapMeshHandle},
     performance::{OSMPerformance, update_performance},
@@ -71,6 +72,7 @@ pub fn update_osm_visibility(
         Query<&mut Visibility, With<OSMStroke>>,
         Query<&mut Visibility, With<OSMBuilding>>,
         Query<&mut Visibility, With<OSMLight>>,
+        Query<&mut Visibility, With<OSMBuildingLight>>,
     )>,
 ) {
     if !config.is_changed() {
@@ -95,6 +97,14 @@ pub fn update_osm_visibility(
 
     for mut visibility in visibility_queries.p2().iter_mut() {
         *visibility = if config.lights_visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    for mut visibility in visibility_queries.p3().iter_mut() {
+        *visibility = if config.lights_visible && config.buildings_visible {
             Visibility::Visible
         } else {
             Visibility::Hidden

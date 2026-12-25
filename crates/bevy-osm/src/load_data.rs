@@ -11,6 +11,7 @@ use crate::{
         TILE_VERTEX_COUNT, get_elevation_local, get_elevation_local_for_chunk,
         spawn_elevation_meshes,
     },
+    lighting::LightMeshes,
     material::{MapMaterialHandle, MapMeshHandle},
     mesh::{BuildInstruction, Shape, spawn_stroke_mesh},
     theme::get_way_build_instruction_openfreemap_for_chunk,
@@ -42,6 +43,9 @@ pub struct OSMBuilding;
 
 #[derive(Component)]
 pub struct OSMLight;
+
+#[derive(Component)]
+pub struct OSMBuildingLight;
 
 pub fn insert_chunks_from_quadtree(
     mut commands: Commands,
@@ -154,7 +158,7 @@ pub fn load_chunk(
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
     map_materials: &Res<MapMaterialHandle>,
-    map_meshes: &Res<MapMeshHandle>,
+    _map_meshes: &Res<MapMeshHandle>,
     images: &Res<Assets<Image>>,
     mvt_assets: &Res<Assets<MVTAsset>>,
     config: &Res<OSMConfig>,
@@ -177,7 +181,7 @@ pub fn load_chunk(
     let thread_pool = AsyncComputeTaskPool::get();
     let building_material = map_materials.unknown_building.clone();
     let light_materials = map_materials.lights.clone();
-    let light_mesh = map_meshes.light.clone();
+    let window_material = map_materials.windows.clone();
     let strokes_visible = config.strokes_visible;
     let buildings_visible = config.buildings_visible;
     let lights_visible = config.lights_visible;
@@ -187,12 +191,13 @@ pub fn load_chunk(
     let vector_task = thread_pool.spawn(async move {
         let mut computed_strokes: Vec<Mesh> = Vec::new();
         let mut computed_buildings: Vec<Mesh> = Vec::new();
-        let mut lights = Vec::new();
+        let mut lights = LightMeshes::default();
 
         for (tags, layer, mut polygon) in mvt {
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
                 continue;
             }
+            lights.path(&tags, &layer, &polygon, &vector_chunk, &heightmap);
             for a in get_way_build_instruction_openfreemap_for_chunk(
                 tags,
                 layer,
@@ -201,9 +206,7 @@ pub fn load_chunk(
                 &vector_chunk,
             ) {
                 match a {
-                    BuildInstruction::Light(light) => {
-                        lights.push(light);
-                    }
+                    BuildInstruction::Light(_) => {}
                     BuildInstruction::Stroke(stroke) if stroke.polygon.len() >= 2 => {
                         let mut mesh = spawn_stroke_mesh(stroke.polygon.clone(), stroke);
                         if let Some(VertexAttributeValues::Float32x3(positions)) =
@@ -224,24 +227,22 @@ pub fn load_chunk(
                     BuildInstruction::Building(building) => {
                         let building_polygon =
                             polygon_building(&building, building.polygon.clone());
+                        let base = get_elevation_for_chunk(
+                            building_polygon.get_translation(),
+                            &heightmap,
+                            &vector_chunk,
+                        )
+                        .unwrap_or(0.0)
+                            + building.offset_above_ground_level;
+                        lights.building(&building.polygon, building.height, base, &vector_chunk);
                         let mesh = build_building_mesh(&building_polygon);
-                        computed_buildings.push(
-                            mesh.translated_by(
-                                Vec3::Y
-                                    * (get_elevation_for_chunk(
-                                        building_polygon.get_translation(),
-                                        &heightmap,
-                                        &vector_chunk,
-                                    )
-                                    .unwrap_or(0.0)
-                                        + building.offset_above_ground_level),
-                            ),
-                        );
+                        computed_buildings.push(mesh.translated_by(Vec3::Y * base));
                     }
                     _ => {}
                 }
             }
         }
+        let (lights, windows) = lights.into_meshes();
 
         let mut merged_buildings: Vec<Mesh> = Vec::new();
 
@@ -320,12 +321,12 @@ pub fn load_chunk(
                 world.entity_mut(chunk_entity).add_child(bm);
             }
 
-            for light in lights {
+            for (color, mesh) in lights {
+                let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
                 let l = world
                     .spawn((
-                        Mesh3d(light_mesh.clone()),
-                        MeshMaterial3d(light_materials[&light.color].clone()),
-                        Transform::from_translation(light.trans),
+                        Mesh3d(handle),
+                        MeshMaterial3d(light_materials[&color].clone()),
                         if lights_visible {
                             Visibility::Visible
                         } else {
@@ -336,6 +337,22 @@ pub fn load_chunk(
                     .id();
 
                 world.entity_mut(chunk_entity).add_child(l);
+            }
+            if let Some(mesh) = windows {
+                let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
+                let window = world
+                    .spawn((
+                        Mesh3d(handle),
+                        MeshMaterial3d(window_material),
+                        if lights_visible && buildings_visible {
+                            Visibility::Visible
+                        } else {
+                            Visibility::Hidden
+                        },
+                        OSMBuildingLight,
+                    ))
+                    .id();
+                world.entity_mut(chunk_entity).add_child(window);
             }
             world
                 .entity_mut(vector_entity)

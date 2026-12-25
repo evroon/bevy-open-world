@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use bevy::{color::Color, image::Image, log::warn, math::Vec3};
+use bevy::{color::Color, image::Image, log::warn};
 use lyon::geom::euclid::{Point2D, UnknownUnit};
 
 use crate::{
     chunk::Chunk,
-    load_data::{get_elevation, get_elevation_for_chunk},
-    mesh::{BuildingInstruction, Layer, LightColor, LightInstruction},
+    mesh::{BuildingInstruction, Layer},
     osm_types::BuildingClass,
     schema::{
         LayerClass, aeroway::Aeroway, landcover::Landcover, layer::OMTLayer, parse_class,
@@ -16,19 +15,6 @@ use crate::{
 };
 
 use super::mesh::{BuildInstruction, FillInstruction, StrokeInstruction};
-
-fn snap_to_heightmap(
-    center: Point2D<f32, UnknownUnit>,
-    heightmap: &Image,
-    chunk: Option<&Chunk>,
-) -> Vec3 {
-    let translation = Vec3::new(center.x, 0.0, center.y);
-    let elevation = chunk.map_or_else(
-        || get_elevation(translation, heightmap),
-        |chunk| get_elevation_for_chunk(translation, heightmap, chunk),
-    );
-    Vec3::new(center.x, elevation.unwrap_or(0.0) + 2.0, center.y)
-}
 
 pub fn get_way_build_instruction_openfreemap(
     tags: Vec<Tag>,
@@ -53,8 +39,8 @@ fn get_way_build_instruction_openfreemap_inner(
     tags: Vec<Tag>,
     layer_name: OMTLayer,
     polygon: Vec<Point2D<f32, UnknownUnit>>,
-    heightmap: &Image,
-    chunk: Option<&Chunk>,
+    _heightmap: &Image,
+    _chunk: Option<&Chunk>,
 ) -> Vec<BuildInstruction> {
     if let Some(tag) = tags.iter().find(|x| x.key == "class") {
         match parse_class(&layer_name, &tag.val) {
@@ -129,17 +115,11 @@ fn get_way_build_instruction_openfreemap_inner(
                 })];
             }
             LayerClass::Transportation(Transportation::Rail) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::linear_rgb(0.3, 0.3, 0.3),
-                        width: 6.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::linear_rgb(0.3, 0.3, 0.3),
+                    width: 6.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(
                 Transportation::Primary
@@ -147,75 +127,45 @@ fn get_way_build_instruction_openfreemap_inner(
                 | Transportation::Raceway
                 | Transportation::RacewayConstruction,
             ) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::linear_rgb(0.3, 0.3, 0.3),
-                        width: 7.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::linear_rgb(0.3, 0.3, 0.3),
+                    width: 7.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(
                 Transportation::Secondary | Transportation::SecondaryConstruction,
             ) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Orange,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::linear_rgb(0.3, 0.3, 0.3),
-                        width: 4.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::linear_rgb(0.3, 0.3, 0.3),
+                    width: 4.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(Transportation::Busway | Transportation::Busguideway) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Yellow,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::linear_rgb(1.0, 0.2, 0.2),
-                        width: 5.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::linear_rgb(1.0, 0.2, 0.2),
+                    width: 5.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(
                 Transportation::Motorway | Transportation::MotorwayConstruction,
             ) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::White,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::BLACK,
-                        width: 10.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::BLACK,
+                    width: 10.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(
                 Transportation::Minor | Transportation::MinorConstruction,
             ) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Orange,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Stroke(StrokeInstruction {
-                        color: Color::linear_rgb(0.3, 0.3, 0.3),
-                        width: 3.0 / 4096.,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Stroke(StrokeInstruction {
+                    color: Color::linear_rgb(0.3, 0.3, 0.3),
+                    width: 3.0 / 4096.,
+                    polygon,
+                })];
             }
             LayerClass::Transportation(
                 Transportation::Tertiary
@@ -242,30 +192,18 @@ fn get_way_build_instruction_openfreemap_inner(
                 })];
             }
             LayerClass::Aeroway(Aeroway::Runway) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Red,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Fill(FillInstruction {
-                        color: Color::BLACK,
-                        layer: Layer::OnTop,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Fill(FillInstruction {
+                    color: Color::BLACK,
+                    layer: Layer::OnTop,
+                    polygon,
+                })];
             }
             LayerClass::Aeroway(Aeroway::Taxiway) => {
-                return vec![
-                    BuildInstruction::Light(LightInstruction {
-                        color: LightColor::Blue,
-                        trans: snap_to_heightmap(polygon[0], heightmap, chunk),
-                    }),
-                    BuildInstruction::Fill(FillInstruction {
-                        color: Color::linear_rgb(0.3, 0.3, 0.3),
-                        layer: Layer::Foreground,
-                        polygon,
-                    }),
-                ];
+                return vec![BuildInstruction::Fill(FillInstruction {
+                    color: Color::linear_rgb(0.3, 0.3, 0.3),
+                    layer: Layer::Foreground,
+                    polygon,
+                })];
             }
             LayerClass::Aeroway(Aeroway::Apron | Aeroway::Helipad | Aeroway::Gate)
             | LayerClass::Transportation(Transportation::Aerialway) => {
