@@ -133,10 +133,13 @@ jobs:
             cargo install cargo-udeps --version 0.1.61 --locked
           fi
 
-      - name: Check unused dependencies
-        uses: actions-rs/cargo@v1
+      - name: Diagnose cache
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
+        run: cargo check --all-targets
+
+      - name: Check unused dependencies
+        uses: actions-rs/cargo@v1
         with:
           command: udeps
           args: --all-targets
