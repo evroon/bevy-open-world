@@ -27,7 +27,7 @@ concurrency:
 jobs:
   generate:
     if: github.ref_type == 'branch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -75,20 +75,26 @@ jobs:
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
               --output "$output" \
-              --settle-seconds 3 \
-              --flat-elevation
+              --settle-seconds 3
             test -s "$output"
           done
+          xvfb-run -a target/debug/osm-screenshot \
+            --location schiphol \
+            --output "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg" \
+            --settle-seconds 3 \
+            --night
+          test -s "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg"
 
       - name: Publish updated screenshots
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol}.jpg .github/screenshots/
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night}.jpg .github/screenshots/
           git rm --ignore-unmatch -- .github/screenshots/monaco.png \
             .github/screenshots/amsterdam.png \
-            .github/screenshots/schiphol.png
-          git add -- .github/screenshots/{monaco,amsterdam,schiphol}.jpg
+            .github/screenshots/schiphol.png \
+            .github/screenshots/schiphol-night.png
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night}.jpg
           if git diff --cached --quiet; then
             echo "OSM screenshots have not changed"
             exit 0
@@ -115,4 +121,4 @@ jobs:
             --base "$GITHUB_REF_NAME" \
             --head "$branch" \
             --title "Update OSM screenshots" \
-            --body "Regenerate the Monaco, Amsterdam, and Schiphol OSM screenshots with the scheduled screenshot workflow."
+            --body "Regenerate the Monaco, Amsterdam, daytime Schiphol, and nighttime Schiphol OSM screenshots with the scheduled screenshot workflow."

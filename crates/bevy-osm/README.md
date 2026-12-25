@@ -11,3 +11,7 @@
 ## Schiphol
 
 ![Generated Schiphol OSM scene](../../.github/screenshots/schiphol.jpg)
+
+## Schiphol at night
+
+![Generated Schiphol OSM night scene](../../.github/screenshots/schiphol-night.jpg)
