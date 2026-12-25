@@ -7,7 +7,6 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
-    camera::visibility::ViewVisibility,
     prelude::*,
     render::{
         RenderPlugin,
@@ -327,7 +326,7 @@ fn capture_screenshot(
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
-    building_meshes: Query<&ViewVisibility, With<OSMBuilding>>,
+    building_meshes: Query<(), With<OSMBuilding>>,
 ) {
     options.elapsed += time.delta();
 
@@ -336,15 +335,11 @@ fn capture_screenshot(
         return;
     }
 
-    let visible_buildings = building_meshes
-        .iter()
-        .filter(|visibility| visibility.get())
-        .count();
     let ready = !loaded_chunks.is_empty()
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
-        && visible_buildings > 0;
+        && !building_meshes.is_empty();
     if ready {
         options.settled += time.delta();
     } else {
@@ -352,7 +347,10 @@ fn capture_screenshot(
     }
 
     if ready && options.settled >= options.settle_time {
-        eprintln!("Capturing OSM scene with {visible_buildings} visible building meshes");
+        eprintln!(
+            "Capturing OSM scene with {} building meshes",
+            building_meshes.iter().count()
+        );
 
         commands
             .spawn(Screenshot::primary_window())
@@ -361,7 +359,7 @@ fn capture_screenshot(
     } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
-             {} pending chunks, {} vector tasks, {visible_buildings}/{} visible building meshes",
+             {} pending chunks, {} vector tasks, {} building meshes",
             loaded_chunks.iter().count(),
             loading_chunks.iter().count(),
             pending_chunks.iter().count(),
