@@ -47,6 +47,31 @@ pub struct OSMLight;
 #[derive(Component)]
 pub struct OSMBuildingLight;
 
+#[derive(Debug, PartialEq, Eq)]
+enum BuildingSurface {
+    Default,
+    Facade,
+}
+
+fn merge_building_meshes(buildings: Vec<Mesh>, facades: Vec<Mesh>) -> Vec<(Mesh, BuildingSurface)> {
+    let mut merged = Vec::new();
+    for (meshes, surface) in [
+        (buildings, BuildingSurface::Default),
+        (facades, BuildingSurface::Facade),
+    ] {
+        let mut meshes = meshes.into_iter();
+        if let Some(mut first) = meshes.next() {
+            for other in meshes {
+                first
+                    .merge(&other)
+                    .expect("could not merge building meshes");
+            }
+            merged.push((first, surface));
+        }
+    }
+    merged
+}
+
 pub fn insert_chunks_from_quadtree(
     mut commands: Commands,
     nodes_to_load: Query<(Entity, &QuadTreeNodeComponent), Without<Chunk>>,
@@ -280,22 +305,7 @@ pub fn load_chunk(
         }
         let (lights, windows, floods) = lights.into_meshes();
 
-        let mut merged_buildings: Vec<(Mesh, bool)> = Vec::new();
-
-        if !computed_buildings.is_empty() {
-            let mut first = computed_buildings[0].clone();
-            for other in computed_buildings.iter().skip(1) {
-                first.merge(other).expect("could not merge buildings");
-            }
-            if !computed_facades.is_empty() {
-                let mut first = computed_facades[0].clone();
-                for other in computed_facades.iter().skip(1) {
-                    first.merge(other).expect("could not merge facades");
-                }
-                merged_buildings.push((first, false));
-            }
-            merged_buildings.push((first, true));
-        }
+        let merged_buildings = merge_building_meshes(computed_buildings, computed_facades);
 
         let mut command_queue = CommandQueue::default();
         command_queue.push(move |world: &mut World| {
@@ -319,13 +329,13 @@ pub fn load_chunk(
 
             let building_handles: Vec<_> = merged_buildings
                 .into_iter()
-                .filter_map(|(mesh, is_facade)| {
+                .filter_map(|(mesh, surface)| {
                     // Attach bounds before the renderer extracts the mesh.
                     let Some(bounds) = mesh.compute_aabb() else {
                         warn!("Ignoring OSM building mesh without bounds");
                         return None;
                     };
-                    let material = if is_facade {
+                    let material = if surface == BuildingSurface::Facade {
                         facade_material.clone()
                     } else {
                         building_material.clone()
@@ -492,5 +502,21 @@ pub fn handle_vector_tasks(
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn building_meshes_keep_their_surface_materials() {
+        let mesh = || Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default());
+        let with_facades = merge_building_meshes(vec![mesh()], vec![mesh()]);
+        assert_eq!(with_facades[0].1, BuildingSurface::Default);
+        assert_eq!(with_facades[1].1, BuildingSurface::Facade);
+        let untextured = merge_building_meshes(vec![mesh()], vec![]);
+        assert_eq!(untextured.len(), 1);
+        assert_eq!(untextured[0].1, BuildingSurface::Default);
     }
 }

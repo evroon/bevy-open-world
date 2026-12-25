@@ -367,7 +367,7 @@ fn spawn_camera(
         ),
         Location::NewYork => (
             Vec3::new(-1_500.0, 170.0, -250.0),
-            Vec3::new(200.0, 50.0, 2_500.0),
+            Vec3::new(140.0, 35.0, 1_750.0),
             Projection::Perspective(PerspectiveProjection {
                 far: 100_000.0,
                 ..default()
