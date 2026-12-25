@@ -135,6 +135,8 @@ jobs:
 
       - name: Check unused dependencies
         uses: actions-rs/cargo@v1
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         with:
           command: udeps
           args: --all-targets
