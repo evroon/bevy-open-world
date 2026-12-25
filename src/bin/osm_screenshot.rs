@@ -7,6 +7,7 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
+    camera::ScalingMode,
     prelude::*,
     render::{
         RenderPlugin,
@@ -195,11 +196,14 @@ fn parse_args() -> Result<Options, String> {
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     let output = output.unwrap_or_else(|| match scene {
-        Scene::Osm => PathBuf::from(format!(".github/screenshots/{location_name}.png")),
+        Scene::Osm => PathBuf::from(format!(".github/screenshots/{location_name}.jpg")),
         Scene::Simple => PathBuf::from(".github/screenshots/simple-scene.png"),
     });
-    if output.extension().and_then(|extension| extension.to_str()) != Some("png") {
-        return Err("Screenshot output must use the .png extension".into());
+    if !matches!(
+        output.extension().and_then(|extension| extension.to_str()),
+        Some("png" | "jpg" | "jpeg")
+    ) {
+        return Err("Screenshot output must use the .png, .jpg, or .jpeg extension".into());
     }
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
@@ -291,21 +295,40 @@ fn spawn_simple_camera(mut commands: Commands) {
 }
 
 fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
-    let position = if config.location == Location::Schiphol {
-        Vec3::new(0.0, 300.0, 480.0)
-    } else {
-        Vec3::new(0.0, 200.0, 260.0)
+    let overview = |viewport_height| {
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical { viewport_height },
+            far: 100_000.0,
+            ..OrthographicProjection::default_3d()
+        })
     };
-    // Frame city blocks more tightly than the airport terminals.
+    let (target, offset, projection) = match config.location {
+        Location::Amsterdam => (
+            Vec3::new(-400.0, 0.0, 0.0),
+            Vec3::new(0.0, 1_100.0, 650.0),
+            overview(3_600.0),
+        ),
+        Location::Schiphol => (
+            // Center on the runway complex, west of the passenger terminals.
+            Vec3::new(-2_000.0, 0.0, -950.0),
+            Vec3::new(0.0, 2_250.0, 650.0),
+            overview(11_500.0),
+        ),
+        _ => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 200.0, 260.0),
+            Projection::Perspective(PerspectiveProjection {
+                near: 0.1,
+                far: 100_000.0,
+                ..default()
+            }),
+        ),
+    };
     commands.spawn((
         Camera3d::default(),
         NoIndirectDrawing,
-        Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y),
-        Projection::Perspective(PerspectiveProjection {
-            near: 0.1,
-            far: 100_000.0,
-            ..default()
-        }),
+        Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
+        projection,
     ));
     commands.spawn((
         DirectionalLight {

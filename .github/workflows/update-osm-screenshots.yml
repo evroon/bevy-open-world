@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   generate:
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,31 +71,43 @@ jobs:
           WGPU_BACKEND: vulkan
         run: |
           for location in monaco amsterdam schiphol; do
+            output="$RUNNER_TEMP/osm-screenshots/$location.jpg"
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
-              --output ".github/screenshots/$location.png" \
+              --output "$output" \
               --settle-seconds 3 \
               --flat-elevation
-            test -s ".github/screenshots/$location.png"
+            test -s "$output"
           done
 
-      - name: Open pull request with updated screenshots
+      - name: Publish updated screenshots
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add .github/screenshots/monaco.png \
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol}.jpg .github/screenshots/
+          git rm --ignore-unmatch -- .github/screenshots/monaco.png \
             .github/screenshots/amsterdam.png \
             .github/screenshots/schiphol.png
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol}.jpg
           if git diff --cached --quiet; then
             echo "OSM screenshots have not changed"
             exit 0
           fi
 
-          branch="update-osm-screenshots-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
+
+          if [ "$GITHUB_REF" = "refs/heads/master" ]; then
+            branch="update-osm-screenshots-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git switch -c "$branch"
+          fi
+
           git commit -m "Update OSM screenshots"
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            git push origin "HEAD:$GITHUB_REF"
+            exit 0
+          fi
+
           git push origin "$branch"
 
           gh pr create \
