@@ -1,13 +1,8 @@
-use std::{
-    env,
-    path::PathBuf,
-    process,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use core::{
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+use std::{env, path::PathBuf, process, sync::Arc};
 
 use bevy::{
     DefaultPlugins,
@@ -298,6 +293,7 @@ fn spawn_camera(mut commands: Commands) {
     }));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_screenshot(
     time: Res<Time>,
     mut options: ResMut<ScreenshotOptions>,

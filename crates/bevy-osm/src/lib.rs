@@ -64,6 +64,7 @@ impl Plugin for OSMPlugin {
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub fn update_osm_visibility(
     config: Res<OSMConfig>,
     mut visibility_queries: ParamSet<(
