@@ -7,6 +7,8 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
+    camera::{Exposure, Hdr},
+    core_pipeline::tonemapping::Tonemapping,
     pbr::DefaultOpaqueRendererMethod,
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
@@ -21,7 +23,7 @@ use bevy_osm::{
     location::Location,
 };
 use bevy_terrain::{
-    camera::{get_camera_bundle_for_open_world, setup_lighting_for_open_world},
+    camera::setup_lighting_for_open_world,
     quadtree::{ChunkLoaded, QuadTreeNodeComponent},
 };
 
@@ -288,13 +290,19 @@ fn spawn_simple_camera(mut commands: Commands) {
 }
 
 fn spawn_camera(mut commands: Commands) {
-    let mut camera = commands.spawn(get_camera_bundle_for_open_world());
-    camera.insert(Transform::from_xyz(0.0, 300.0, 600.0).looking_at(Vec3::ZERO, Vec3::Y));
-    camera.insert(Projection::Perspective(PerspectiveProjection {
-        near: 0.1,
-        far: 100_000.0,
-        ..default()
-    }));
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 300.0, 600.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Projection::Perspective(PerspectiveProjection {
+            near: 0.1,
+            far: 100_000.0,
+            ..default()
+        }),
+        Exposure { ev100: 13.0 },
+        Tonemapping::AcesFitted,
+        Hdr,
+        Msaa::Off,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
