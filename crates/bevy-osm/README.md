@@ -17,10 +17,14 @@
 ![Generated Schiphol OSM night scene](../../.github/screenshots/schiphol-night.jpg)
 
 Night lighting is procedural, not a survey of installed fixtures. Road and rail
-lights use approximate class-dependent spacing, while airport lighting uses
+lights use approximate 30-45 m class-dependent spacing, comparable to the
+[30-50 m range](https://github.com/minhe51805/UrbanReflex/blob/main/config/config.py)
+used in another synthetic streetlight model. Airport lighting uses
 white runway centerlines at 15.24 m, white runway edges, blue taxiway edges,
 green taxiway centerlines, and simplified approach lights based on
 [FAA airport lighting guidance](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html).
 Tile boundaries and source geometry can limit the inferred approach layout.
+Jetway lights require jetway geometry; the current OpenMapTiles aeroway schema
+does not provide it, so they cannot be shown with the default tile source.
 Building façades receive simulated illuminated windows inspired by
 [streets.gl](https://github.com/StrandedKitty/streets-gl).
