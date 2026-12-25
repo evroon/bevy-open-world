@@ -202,6 +202,16 @@ fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
     width * (1 << zoom.saturating_sub(MAX_VECTOR_TILE_ZOOM)) as f32
 }
 
+fn is_underground(tags: &[Tag]) -> bool {
+    tags.iter().any(|tag| match tag.key.as_str() {
+        "brunnel" => tag.val == "tunnel",
+        "tunnel" | "covered" | "indoor" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
+        "location" => tag.val == "underground",
+        "layer" | "level" => tag.val.parse::<i32>().is_ok_and(|level| level < 0),
+        _ => false,
+    })
+}
+
 fn extra_textured_stroke(
     tags: &[Tag],
     layer: &OMTLayer,
@@ -215,14 +225,7 @@ fn extra_textured_stroke(
                     "path" | "service" | "track" | "tertiary" | "trunk"
                 )
         });
-    let underground = tags.iter().any(|tag| match tag.key.as_str() {
-        "brunnel" => tag.val == "tunnel",
-        "tunnel" | "covered" | "indoor" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
-        "location" => tag.val == "underground",
-        "layer" | "level" => tag.val.parse::<i32>().is_ok_and(|level| level < 0),
-        _ => false,
-    });
-    (supported && !underground).then(|| {
+    (supported && !is_underground(tags)).then(|| {
         BuildInstruction::Stroke(StrokeInstruction {
             color: Color::WHITE,
             width: 3.0 / 4096.0,
@@ -291,6 +294,9 @@ pub fn load_chunk(
                     .any(|tag| tag.key == "class" && tag.val == "apron")
             {
                 lights.apron(tags, &light_polygon, &vector_chunk, &heightmap);
+            }
+            if textured_surfaces && *layer == OMTLayer::Transportation && is_underground(tags) {
+                continue;
             }
             let mut polygon = source_polygon.clone();
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
