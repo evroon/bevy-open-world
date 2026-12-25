@@ -89,9 +89,9 @@ impl LightMeshes {
             | LightColor::TaxiwayEdge
             | LightColor::Threshold
             | LightColor::Approach
-            | LightColor::ApproachRed => 1.8,
+            | LightColor::ApproachRed => 2.0,
             LightColor::Apron => 2.5,
-            _ => 1.5,
+            _ => 2.5,
         };
         let radius = Vec2::splat(radius_m) / size;
         let y = height + altitude;
@@ -271,8 +271,14 @@ impl LightMeshes {
         );
     }
 
-    pub(crate) fn apron(&mut self, points: &[Point], chunk: &Chunk, heightmap: &Image) {
-        if points.len() < 4 || points.first() != points.last() {
+    pub(crate) fn apron(
+        &mut self,
+        tags: &[Tag],
+        points: &[Point],
+        chunk: &Chunk,
+        heightmap: &Image,
+    ) {
+        if !is_surface_lit(tags) || points.len() < 4 || points.first() != points.last() {
             return;
         }
         let size = chunk.get_size_in_meters();
@@ -533,6 +539,18 @@ mod tests {
             &OMTLayer::Aeroway,
             &area,
             &[],
+            Vec2::splat(1_000.0)
+        ));
+        let parallel = vec![(
+            class("runway"),
+            OMTLayer::Aeroway,
+            vec![Point::new(-0.4, 0.1), Point::new(0.4, 0.1)],
+        )];
+        assert!(!redundant_airport_polygon(
+            &class("runway"),
+            &OMTLayer::Aeroway,
+            &area,
+            &parallel,
             Vec2::splat(1_000.0)
         ));
     }

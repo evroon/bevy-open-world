@@ -214,7 +214,7 @@ pub fn load_chunk(
                     .iter()
                     .any(|tag| tag.key == "class" && tag.val == "apron")
             {
-                lights.apron(&light_polygon, &vector_chunk, &heightmap);
+                lights.apron(tags, &light_polygon, &vector_chunk, &heightmap);
             }
             let mut polygon = source_polygon.clone();
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
@@ -365,8 +365,8 @@ pub fn load_chunk(
                     .spawn((
                         PointLight {
                             color: Color::srgb(1.0, 0.91, 0.75),
-                            intensity: 400_000.0,
-                            range: 130.0,
+                            intensity: 6_000_000.0,
+                            range: 160.0,
                             shadow_maps_enabled: false,
                             ..default()
                         },
