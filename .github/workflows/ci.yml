@@ -134,9 +134,10 @@ jobs:
           fi
 
       - name: Diagnose cache
-        env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
-        run: cargo check --all-targets
+        run: |
+          du -sh target ~/.cargo/registry/src ~/.cargo/git/checkouts
+          ls -la target/debug/.fingerprint | head
+          find target/debug/.fingerprint -path '*proc-macro2*' -maxdepth 2 -type f | head
 
       - name: Check unused dependencies
         uses: actions-rs/cargo@v1
