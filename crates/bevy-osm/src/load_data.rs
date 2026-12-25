@@ -17,7 +17,9 @@ use crate::{
     material::{
         MapMaterialHandle, MapMeshHandle, building_textures, road_texture, roof_texture_scale,
     },
-    mesh::{BuildInstruction, Shape, spawn_stroke_mesh},
+    mesh::{BuildInstruction, Shape, StrokeInstruction, spawn_stroke_mesh},
+    schema::layer::OMTLayer,
+    tag::Tag,
     theme::get_way_build_instruction_openfreemap_for_chunk,
 };
 use bevy::{
@@ -196,6 +198,39 @@ fn remap_to_chunk(polygon: &mut [Point], chunk: &Chunk) {
     }
 }
 
+fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
+    width * (1 << zoom.saturating_sub(MAX_VECTOR_TILE_ZOOM)) as f32
+}
+
+fn extra_textured_stroke(
+    tags: &[Tag],
+    layer: &OMTLayer,
+    polygon: &[Point],
+) -> Option<BuildInstruction> {
+    let supported = *layer == OMTLayer::Transportation
+        && tags.iter().any(|tag| {
+            tag.key == "class"
+                && matches!(
+                    tag.val.as_str(),
+                    "path" | "service" | "track" | "tertiary" | "trunk"
+                )
+        });
+    let underground = tags.iter().any(|tag| match tag.key.as_str() {
+        "brunnel" => tag.val == "tunnel",
+        "tunnel" | "covered" | "indoor" => !matches!(tag.val.as_str(), "no" | "false" | "0"),
+        "location" => tag.val == "underground",
+        "layer" | "level" => tag.val.parse::<i32>().is_ok_and(|level| level < 0),
+        _ => false,
+    });
+    (supported && !underground).then(|| {
+        BuildInstruction::Stroke(StrokeInstruction {
+            color: Color::WHITE,
+            width: 3.0 / 4096.0,
+            polygon: polygon.to_vec(),
+        })
+    })
+}
+
 #[expect(clippy::too_many_arguments)]
 pub fn load_chunk(
     commands: &mut Commands,
@@ -261,21 +296,31 @@ pub fn load_chunk(
             if !overzoom_polygon(&mut polygon, &vector_chunk) {
                 continue;
             }
-            for a in get_way_build_instruction_openfreemap_for_chunk(
-                tags.clone(),
-                layer.clone(),
-                polygon,
-                &heightmap,
-                &vector_chunk,
-            ) {
+            let extra = textured_surfaces
+                .then(|| extra_textured_stroke(tags, layer, &polygon))
+                .flatten();
+            let instructions = if let Some(extra) = extra {
+                vec![extra]
+            } else {
+                get_way_build_instruction_openfreemap_for_chunk(
+                    tags.clone(),
+                    layer.clone(),
+                    polygon,
+                    &heightmap,
+                    &vector_chunk,
+                )
+            };
+            for a in instructions {
                 match a {
                     BuildInstruction::Light(_) => {}
                     BuildInstruction::Stroke(mut stroke) if stroke.polygon.len() >= 2 => {
                         let road = textured_surfaces.then(|| road_texture(tags));
-                        let width = stroke.width * vector_chunk.get_size_in_meters().x;
                         if road.is_some() {
+                            stroke.width =
+                                overzoom_stroke_width(stroke.width, vector_chunk.z as u8);
                             stroke.color = Color::WHITE;
                         }
+                        let width = stroke.width * vector_chunk.get_size_in_meters().x;
                         let mut mesh = spawn_stroke_mesh(stroke.polygon.clone(), stroke);
                         if let Some(VertexAttributeValues::Float32x3(positions)) =
                             mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
@@ -297,13 +342,16 @@ pub fn load_chunk(
                                 5 | 6 => width.max(0.1),
                                 7 => (width * 4.0).max(0.1),
                                 8 => 6.0,
+                                11 => 8.0,
+                                12 | 14 => 10.0,
+                                13 => 20.0,
                                 _ => 12.0,
                             };
                             if let Some(VertexAttributeValues::Float32x2(uvs)) =
                                 mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
                             {
                                 for uv in uvs {
-                                    if index == 4 || index == 8 {
+                                    if matches!(index, 4 | 8 | 11..=14) {
                                         uv[0] *= width / length_scale;
                                     }
                                     uv[1] *= size / length_scale;
@@ -618,5 +666,40 @@ mod material_tests {
         let untextured = merge_building_meshes(vec![(mesh(), BuildingSurface::Default)]);
         assert_eq!(untextured.len(), 1);
         assert_eq!(untextured[0].1, BuildingSurface::Default);
+    }
+
+    #[test]
+    fn extra_paths_exclude_underground_features() {
+        let tag = |key: &str, val: &str| Tag {
+            key: key.into(),
+            val: val.into(),
+        };
+        let path = vec![lyon::math::point(0.0, 0.0), lyon::math::point(0.1, 0.0)];
+        assert!(
+            extra_textured_stroke(&[tag("class", "path")], &OMTLayer::Transportation, &path)
+                .is_some()
+        );
+        assert!(
+            extra_textured_stroke(
+                &[tag("class", "path"), tag("tunnel", "yes")],
+                &OMTLayer::Transportation,
+                &path
+            )
+            .is_none()
+        );
+        assert!(
+            extra_textured_stroke(&[tag("class", "primary")], &OMTLayer::Transportation, &path)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn textured_stroke_width_tracks_overzoomed_geometry() {
+        let width = 7.0 / 4096.0;
+        assert_eq!(overzoom_stroke_width(width, MAX_VECTOR_TILE_ZOOM), width);
+        assert_eq!(
+            overzoom_stroke_width(width, MAX_VECTOR_TILE_ZOOM + 2),
+            4.0 * width
+        );
     }
 }

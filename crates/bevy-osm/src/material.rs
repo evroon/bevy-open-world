@@ -26,7 +26,7 @@ pub const ROOF_TEXTURES: [&str; 12] = [
     "generic1", "generic2", "generic3", "generic4", "tiles", "metal", "concrete", "thatch",
     "eternit", "grass", "glass", "tar",
 ];
-const ROAD_TEXTURES: [(&str, &str, &str); 11] = [
+const ROAD_TEXTURES: [(&str, &str, &str); 15] = [
     ("asphalt_road", "asphalt", "common"),
     ("asphalt_unmarked_road", "asphalt", "common"),
     ("concrete_road", "asphalt", "common"),
@@ -38,12 +38,28 @@ const ROAD_TEXTURES: [(&str, &str, &str); 11] = [
     ("cobblestone", "cobblestone", "common"),
     ("railway_top", "railway", "railway"),
     ("rail", "railway", "railway"),
+    ("cycleway", "common", "common"),
+    ("pavement", "common", "common"),
+    ("asphalt", "asphalt", "common"),
+    ("gravel", "gravel", "gravel"),
 ];
 
 pub(crate) fn road_texture(tags: &[crate::tag::Tag]) -> usize {
     let tag = |key: &str| tags.iter().find(|t| t.key == key).map(|t| t.val.as_str());
     if tag("class") == Some("rail") {
         return 7;
+    }
+    if tag("class") == Some("path") {
+        return match (tag("subclass"), tag("surface")) {
+            (Some("cycleway"), _) => 11,
+            (_, Some("asphalt")) => 13,
+            (_, Some("gravel" | "fine_gravel")) => 14,
+            (_, Some("wood")) => 4,
+            (_, Some("dirt" | "earth" | "ground" | "unpaved")) => 5,
+            (_, Some("sand")) => 6,
+            (_, Some("cobblestone" | "sett")) => 8,
+            _ => 12,
+        };
     }
     let marked = matches!(tag("class"), Some("motorway" | "primary" | "trunk"));
     match tag("surface") {
@@ -58,6 +74,7 @@ pub(crate) fn road_texture(tags: &[crate::tag::Tag]) -> usize {
         Some("dirt" | "earth" | "ground" | "unpaved") => 5,
         Some("sand") => 6,
         Some("cobblestone" | "sett") => 8,
+        Some("gravel" | "fine_gravel") => 14,
         _ => {
             if marked {
                 0
@@ -81,7 +98,7 @@ pub(crate) fn building_textures(
         Some("brick") => (3, 4),
         Some("wood") => (5, 6),
         Some("cement_block" | "block") => (7, 8),
-        None if height >= 45.0 => (0, 0),
+        None if height >= 45.0 && seed.is_multiple_of(4) => (0, 0),
         _ => (1, 2),
     };
     let roof = match tag("roof:material") {
@@ -491,6 +508,7 @@ mod tests {
         assert_eq!(building_textures(&tags, 100.0, 7), (3, 4, 4, false));
         assert_eq!(building_textures(&[], 10.0, 3), (1, 2, 3, true));
         assert_eq!(building_textures(&[], 50.0, 0), (0, 0, 0, true));
+        assert_eq!(building_textures(&[], 50.0, 1), (1, 2, 1, true));
         assert_eq!(roof_texture_scale(4), Some(3.0));
         assert_eq!(roof_texture_scale(0), None);
     }
@@ -515,5 +533,10 @@ mod tests {
             road_texture(&[tag("class", "rail"), tag("surface", "wood")]),
             7
         );
+        assert_eq!(
+            road_texture(&[tag("class", "path"), tag("subclass", "cycleway")]),
+            11
+        );
+        assert_eq!(road_texture(&[tag("class", "path")]), 12);
     }
 }
