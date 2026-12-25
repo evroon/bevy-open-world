@@ -1,7 +1,10 @@
 use crate::{
     assets::mvt::MVTAsset,
     building::{build_building_mesh, polygon_building},
-    cache::{load_elevation_for_chunk, load_raster_tile_for_chunk, load_vector_tile_for_chunk},
+    cache::{
+        MAX_VECTOR_TILE_ZOOM, load_elevation_for_chunk, load_raster_tile_for_chunk,
+        load_vector_tile_for_chunk,
+    },
     chunk::Chunk,
     config::OSMConfig,
     elevation::{TILE_VERTEX_COUNT, get_elevation_local, spawn_elevation_meshes},
@@ -16,6 +19,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future},
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
+use lyon::math::Point;
 
 #[derive(Component)]
 pub struct ComputeTransform(pub Task<CommandQueue>);
@@ -103,6 +107,30 @@ pub fn get_elevation(translation: Vec3, heightmap: &Image) -> Option<f32> {
     Some(get_elevation_local(heightmap, local_coords))
 }
 
+fn overzoom_polygon(polygon: &mut [Point], chunk: &Chunk) -> bool {
+    let overzoom = (chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
+    if overzoom == 0 {
+        return true;
+    }
+
+    let factor = 1 << overzoom;
+    let x = chunk.x.rem_euclid(factor);
+    let y = chunk.y.rem_euclid(factor);
+    let Some(anchor) = polygon.first() else {
+        return false;
+    };
+    let local = |value: f32, index: i32| (value + 0.5) * factor as f32 - index as f32;
+    // Assign an entire feature to one child, even when it crosses a child edge.
+    if !(0.0..1.0).contains(&local(anchor.x, x)) || !(0.0..1.0).contains(&local(anchor.y, y)) {
+        return false;
+    }
+    for point in polygon {
+        point.x = local(point.x, x) - 0.5;
+        point.y = local(point.y, y) - 0.5;
+    }
+    true
+}
+
 #[expect(clippy::too_many_arguments)]
 pub fn load_chunk(
     commands: &mut Commands,
@@ -137,13 +165,17 @@ pub fn load_chunk(
     let buildings_visible = config.buildings_visible;
     let lights_visible = config.lights_visible;
     let vector_entity = commands.spawn_empty().id();
+    let vector_chunk = chunk.clone();
 
     let vector_task = thread_pool.spawn(async move {
         let mut computed_strokes: Vec<Mesh> = Vec::new();
         let mut computed_buildings: Vec<Mesh> = Vec::new();
         let mut lights = Vec::new();
 
-        for (tags, layer, polygon) in mvt {
+        for (tags, layer, mut polygon) in mvt {
+            if !overzoom_polygon(&mut polygon, &vector_chunk) {
+                continue;
+            }
             for a in get_way_build_instruction_openfreemap(tags, layer, polygon, &heightmap) {
                 match a {
                     BuildInstruction::Light(light) => {
@@ -299,6 +331,33 @@ pub fn handle_vector_tasks(
     for mut task in &mut vector_tasks {
         if let Some(mut commands_queue) = block_on(future::poll_once(&mut task.0)) {
             commands.append(&mut commands_queue);
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+            use lyon::math::point;
+
+            #[test]
+            fn overzoom_keeps_a_building_whole_in_its_owning_child() {
+                let mut chunk = Chunk {
+                    x: 3,
+                    y: 2,
+                    z: 15,
+                    elevation: Handle::default(),
+                    raster: Handle::default(),
+                    vector: Handle::default(),
+                };
+                let mut polygon = [point(0.25, -0.25), point(-0.25, -0.25)];
+                assert!(overzoom_polygon(&mut polygon, &chunk));
+                assert_eq!(polygon, [point(0.0, 0.0), point(-1.0, 0.0)]);
+
+                chunk.x -= 1;
+                assert!(!overzoom_polygon(
+                    &mut [point(0.25, -0.25), point(-0.25, -0.25)],
+                    &chunk
+                ));
+            }
         }
     }
 }

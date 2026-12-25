@@ -98,11 +98,15 @@ pub fn load_elevation_for_chunk(
     asset_server.load(url)
 }
 
+pub(crate) const MAX_VECTOR_TILE_ZOOM: u8 = 14;
+
 pub fn load_vector_tile_for_chunk(
     zxy: (u8, i32, i32),
     asset_server: &Res<AssetServer>,
 ) -> Handle<MVTAsset> {
     let (z, x, y) = zxy;
+    let overzoom = z.saturating_sub(MAX_VECTOR_TILE_ZOOM);
+    let (z, x, y) = (z - overzoom, x >> overzoom, y >> overzoom);
     let url = format!("{VECTOR_TILES_BASE_URL}/{z}/{x}/{y}.pbf");
     asset_server.load(url)
 }
