@@ -367,7 +367,7 @@ pub fn load_chunk(
                             color: Color::srgb(1.0, 0.91, 0.75),
                             intensity: 400_000.0,
                             range: 130.0,
-                            shadows_enabled: false,
+                            shadow_maps_enabled: false,
                             ..default()
                         },
                         Transform::from_translation(position),
