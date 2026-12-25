@@ -90,6 +90,8 @@ pub struct HistoryDisplay {
     pub units_per_degree: Vec2,
     pub current_time: f64,
     pub altitude_scale: f32,
+    /// Base trail opacity, independent of fading.
+    pub trail_opacity: f32,
     /// `None` retains all history; otherwise trails fade over this many seconds.
     pub trail_seconds: Option<f64>,
     pub bounds: Rect,
@@ -123,12 +125,59 @@ fn draw_history(mut gizmos: Gizmos, tracks: Res<HistoricalTracks>, display: Res<
             let opacity = display
                 .trail_seconds
                 .map_or(1.0, |seconds| (1.0 - age / seconds).clamp(0.0, 1.0) as f32);
-            if opacity == 0.0 || b.time <= a.time || b.time - a.time > 300.0 || b.flags & 3 != 0 {
+            if opacity == 0.0 || !valid_segment(a, b) {
                 continue;
             }
             let (from, to) = (position(a), position(b));
             if display.bounds.contains(from.xz()) || display.bounds.contains(to.xz()) {
-                gizmos.line(from, to, Color::srgba(1.0, 0.7, 0.2, opacity));
+                gizmos.line(
+                    from,
+                    to,
+                    Color::srgba(1.0, 0.7, 0.2, opacity * display.trail_opacity),
+                );
+            }
+
+            fn valid_segment(a: &TrackPoint, b: &TrackPoint) -> bool {
+                let seconds = b.time - a.time;
+                if seconds <= 0.0 || seconds > 300.0 || b.flags & 3 != 0 {
+                    return false;
+                }
+                let latitude = (a.latitude + b.latitude).to_radians() * 0.5;
+                let longitude_delta = (b.longitude - a.longitude + 180.0).rem_euclid(360.0) - 180.0;
+                let distance = Vec2::new(longitude_delta * latitude.cos(), b.latitude - a.latitude)
+                    .length()
+                    * 111_200.0;
+                f64::from(distance) / seconds <= 1_500.0
+            }
+
+            #[cfg(test)]
+            mod tests {
+                use super::*;
+
+                #[test]
+                fn skips_bad_positions_and_gaps() {
+                    let a = TrackPoint {
+                        time: 0.0,
+                        latitude: 52.0,
+                        longitude: 4.0,
+                        altitude_ft: 1000.0,
+                        flags: 0,
+                    };
+                    let mut b = TrackPoint {
+                        time: 10.0,
+                        latitude: 52.01,
+                        ..a.clone()
+                    };
+                    assert!(valid_segment(&a, &b));
+                    b.latitude = 53.0;
+                    assert!(!valid_segment(&a, &b));
+                    b.latitude = 52.01;
+                    b.time = 301.0;
+                    assert!(!valid_segment(&a, &b));
+                    b.time = 10.0;
+                    b.flags = 2;
+                    assert!(!valid_segment(&a, &b));
+                }
             }
         }
         if let Some(point) = latest

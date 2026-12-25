@@ -48,6 +48,7 @@ The filter accepts repeated `--type` and `--icao` options, and `--source staging
 matching aircraft, not just points within the radius. The download can exceed 3 GB.
 `bevy_adsb::history::HistoryPlugin` draws trails on local maps; advance `current_time` and set
 `trail_seconds` for fading, or use `None` to retain the complete history as in the screenshots.
+The screenshots use a low constant opacity so overlapping tracks do not obscure the map.
 
 This repo contains various crates for open world rendering in Bevy.
 
