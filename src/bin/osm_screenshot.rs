@@ -24,10 +24,11 @@ use bevy::{
         },
     },
 };
+use bevy_adsb::history::{HistoricalTracks, HistoryDisplay, HistoryPlugin};
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
-    OSMPlugin,
-    chunk::Chunk,
+    OSMPlugin, RootTileRadius,
+    chunk::{Chunk, LAT_LON_TO_METERS_CONVERSION},
     config::OSMConfig,
     load_data::{ComputeVectorTile, FlatElevation, OSMBuilding},
     location::Location,
@@ -50,6 +51,7 @@ struct Options {
     settle_time: Duration,
     flat_elevation: bool,
     night: bool,
+    adsb_csv: Option<PathBuf>,
 }
 
 #[derive(Resource)]
@@ -82,10 +84,39 @@ fn main() {
         settle_time,
         flat_elevation,
         night,
+        adsb_csv,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
+    if let Some(path) = adsb_csv {
+        let tracks = HistoricalTracks::from_csv(&path).unwrap_or_else(|error| {
+            eprintln!("Could not load {}: {error}", path.display());
+            process::exit(1);
+        });
+        let current_time = tracks
+            .0
+            .iter()
+            .flatten()
+            .map(|point| point.time)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bounds = if location == Location::London {
+            app.insert_resource(RootTileRadius(2));
+            Rect::from_center_size(Vec2::ZERO, Vec2::new(300_000.0, 170_000.0))
+        } else {
+            Rect::from_center_size(Vec2::new(-2_000.0, -950.0), Vec2::splat(30_000.0))
+        };
+        app.insert_resource(HistoryDisplay {
+            origin: location.get_world_center(),
+            units_per_degree: LAT_LON_TO_METERS_CONVERSION,
+            current_time,
+            altitude_scale: 0.0,
+            trail_seconds: None,
+            bounds,
+        })
+        .insert_resource(tracks)
+        .add_plugins(HistoryPlugin);
+    }
     if night {
         app.insert_resource(GlobalAmbientLight {
             color: Color::WHITE,
@@ -168,6 +199,7 @@ fn parse_args() -> Result<Options, String> {
     let mut settle_seconds = 1.0_f64;
     let mut flat_elevation = false;
     let mut night = false;
+    let mut adsb_csv = None;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -175,8 +207,9 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city] \
-                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night]"
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london] \
+                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night] \
+                     [--adsb-csv PATH]"
                 );
                 process::exit(0);
             }
@@ -209,6 +242,12 @@ fn parse_args() -> Result<Options, String> {
             }
             "--flat-elevation" => flat_elevation = true,
             "--night" => night = true,
+            "--adsb-csv" => {
+                adsb_csv = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--adsb-csv requires a path".to_owned())?,
+                ));
+            }
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
@@ -228,8 +267,15 @@ fn parse_args() -> Result<Options, String> {
         "lax" => Location::LosAngeles,
         "manhattan" => Location::NewYork,
         "london-city" => Location::LondonCityAirport,
+        "london" => Location::London,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
+    if adsb_csv.is_some()
+        && (!matches!(scene, Scene::Osm)
+            || !matches!(location, Location::Schiphol | Location::London))
+    {
+        return Err("--adsb-csv requires an osm scene at schiphol or london".into());
+    }
     let output = output.unwrap_or_else(|| match scene {
         Scene::Osm => {
             let suffix = if night { "-night" } else { "" };
@@ -257,6 +303,7 @@ fn parse_args() -> Result<Options, String> {
         settle_time: Duration::from_secs_f64(settle_seconds),
         flat_elevation,
         night,
+        adsb_csv,
     })
 }
 
@@ -337,16 +384,22 @@ fn spawn_camera(
     mut commands: Commands,
     config: Res<OSMConfig>,
     night: Res<NightMode>,
+    history: Option<Res<HistoryDisplay>>,
     mut scattering_mediums: ResMut<Assets<ScatteringMedium>>,
 ) {
     let overview = |viewport_height| {
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical { viewport_height },
-            far: 100_000.0,
+            far: 1_000_000.0,
             ..OrthographicProjection::default_3d()
         })
     };
     let (target, offset, projection) = match config.location {
+        Location::London if history.is_some() => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 180_000.0, 1.0),
+            overview(160_000.0),
+        ),
         Location::Amsterdam => (
             Vec3::new(-400.0, 0.0, 0.0),
             Vec3::new(0.0, 1_100.0, 650.0),
@@ -460,6 +513,7 @@ fn capture_screenshot(
     map_materials: Res<MapMaterialHandle>,
     materials: Res<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    history: Option<Res<HistoryDisplay>>,
 ) {
     options.elapsed += time.delta();
 
@@ -498,7 +552,7 @@ fn capture_screenshot(
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
-        && !building_meshes.is_empty();
+        && (history.is_some() || !building_meshes.is_empty());
     if ready {
         options.settled += time.delta();
     } else {
@@ -515,7 +569,13 @@ fn capture_screenshot(
             .spawn(Screenshot::primary_window())
             .observe(save_screenshot);
         options.requested = true;
-    } else if options.elapsed >= SCREENSHOT_TIMEOUT {
+    } else if options.elapsed
+        >= if history.is_some() {
+            Duration::from_secs(300)
+        } else {
+            SCREENSHOT_TIMEOUT
+        }
+    {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
              {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}",
