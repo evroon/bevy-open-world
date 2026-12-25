@@ -1,5 +1,4 @@
 use core::{
-    any::TypeId,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -8,9 +7,15 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
-    camera::visibility::VisibleEntities,
+    camera::visibility::ViewVisibility,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::{
+        RenderPlugin,
+        view::{
+            NoIndirectDrawing,
+            screenshot::{Screenshot, ScreenshotCaptured},
+        },
+    },
 };
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
@@ -23,7 +28,6 @@ use bevy_osm::{
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
-const SCREENSHOT_WRITE_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 enum Scene {
@@ -79,6 +83,10 @@ fn main() {
     })
     .add_plugins(
         DefaultPlugins
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
             .set(AssetPlugin {
                 meta_check: AssetMetaCheck::Never,
                 file_path: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -291,6 +299,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
     };
     commands.spawn((
         Camera3d::default(),
+        NoIndirectDrawing,
         Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
             near: 0.1,
@@ -300,7 +309,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
     ));
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: false,
             illuminance: 12_000.0,
             ..default()
         },
@@ -310,7 +319,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
 
 #[allow(clippy::too_many_arguments)]
 fn capture_screenshot(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut options: ResMut<ScreenshotOptions>,
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
@@ -318,24 +327,18 @@ fn capture_screenshot(
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
-    camera: Single<&VisibleEntities, With<Camera3d>>,
-    building_meshes: Query<(), With<OSMBuilding>>,
+    building_meshes: Query<&ViewVisibility, With<OSMBuilding>>,
 ) {
     options.elapsed += time.delta();
 
     if options.requested {
-        options.since_capture += time.delta();
-        if options.since_capture >= SCREENSHOT_TIMEOUT {
-            eprintln!("Timed out waiting for the OSM screenshot readback");
-            options.failed.store(true, Ordering::Relaxed);
-            app_exit.write(AppExit::error());
-        }
+        wait_for_capture(&time, &mut options, &mut app_exit);
         return;
     }
 
-    let visible_buildings = camera
-        .iter(TypeId::of::<Mesh3d>())
-        .filter(|entity| building_meshes.contains(**entity))
+    let visible_buildings = building_meshes
+        .iter()
+        .filter(|visibility| visibility.get())
         .count();
     let ready = !loaded_chunks.is_empty()
         && loading_chunks.is_empty()
@@ -353,23 +356,37 @@ fn capture_screenshot(
 
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_osm_screenshot);
+            .observe(save_screenshot);
         options.requested = true;
     } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
-             {} pending chunks, {} vector tasks, {visible_buildings} visible building meshes",
+             {} pending chunks, {} vector tasks, {visible_buildings}/{} visible building meshes",
             loaded_chunks.iter().count(),
             loading_chunks.iter().count(),
             pending_chunks.iter().count(),
             vector_tasks.iter().count(),
+            building_meshes.iter().count(),
         );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
     }
 }
 
-fn save_osm_screenshot(
+fn wait_for_capture(
+    time: &Time<Real>,
+    options: &mut ScreenshotOptions,
+    app_exit: &mut MessageWriter<AppExit>,
+) {
+    options.since_capture += time.delta();
+    if options.since_capture >= SCREENSHOT_TIMEOUT {
+        eprintln!("Timed out waiting for screenshot readback");
+        options.failed.store(true, Ordering::Relaxed);
+        app_exit.write(AppExit::error());
+    }
+}
+
+fn save_screenshot(
     capture: On<ScreenshotCaptured>,
     options: Res<ScreenshotOptions>,
     mut app_exit: MessageWriter<AppExit>,
@@ -399,7 +416,7 @@ fn save_osm_screenshot(
 }
 
 fn capture_screenshot_without_assets(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut options: ResMut<ScreenshotOptions>,
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
@@ -407,20 +424,16 @@ fn capture_screenshot_without_assets(
     options.elapsed += time.delta();
 
     if options.requested {
-        options.since_capture += time.delta();
-        if options.since_capture >= SCREENSHOT_WRITE_GRACE_PERIOD {
-            app_exit.write(AppExit::Success);
-        }
+        wait_for_capture(&time, &mut options, &mut app_exit);
         return;
     }
 
     if options.elapsed >= options.settle_time {
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(options.output.clone()));
+            .observe(save_screenshot);
         options.requested = true;
-    }
-    if options.elapsed >= SCREENSHOT_TIMEOUT {
+    } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!("Timed out waiting to capture the simple scene");
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
