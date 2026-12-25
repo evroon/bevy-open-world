@@ -13,6 +13,7 @@ pub mod osm_types;
 pub mod performance;
 pub mod schema;
 pub mod tag;
+mod texture;
 pub mod theme;
 pub mod ui;
 pub mod vector;
@@ -61,6 +62,7 @@ impl Plugin for OSMPlugin {
                     update_terrain_quadtree,
                     handle_vector_tasks.before(update_terrain_quadtree),
                     load_unloaded_chunks.before(update_terrain_quadtree),
+                    texture::prepare_map_textures.before(load_unloaded_chunks),
                     insert_chunks_from_quadtree.before(update_terrain_quadtree),
                     update_osm_visibility,
                     update_facade_glow,

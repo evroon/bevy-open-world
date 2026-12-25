@@ -4,6 +4,7 @@ permissions:
   contents: read
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -88,7 +89,7 @@ jobs:
         run: cargo fmt --all -- --check
 
   cargo-udeps:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -99,11 +100,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-nightly-udeps-build
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-
 
       - uses: actions-rs/toolchain@v1
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-25
           override: true
 
       - name: Install dev packages
@@ -114,10 +117,10 @@ jobs:
         if: runner.os == 'linux'
 
       - name: Install cargo-udeps
-        uses: actions-rs/cargo@v1
-        with:
-          command: install
-          args: cargo-udeps --locked --force
+        run: |
+          if ! command -v cargo-udeps >/dev/null; then
+            cargo install cargo-udeps --version 0.1.61 --locked
+          fi
 
       - name: Check unused dependencies
         uses: actions-rs/cargo@v1

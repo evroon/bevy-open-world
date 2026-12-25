@@ -9,7 +9,10 @@ use bevy::{
     asset::AssetMetaCheck,
     camera::{Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
-    light::{Atmosphere, atmosphere::ScatteringMedium},
+    light::{
+        Atmosphere, CascadeShadowConfigBuilder, DirectionalLightShadowMap,
+        atmosphere::ScatteringMedium,
+    },
     pbr::AtmosphereSettings,
     post_process::bloom::Bloom,
     prelude::*,
@@ -402,9 +405,10 @@ fn spawn_camera(
             scattering_mediums.add(ScatteringMedium::earth(256, 256)),
         ));
     }
+    commands.insert_resource(DirectionalLightShadowMap { size: 4096 });
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: false,
+            shadow_maps_enabled: !night.0,
             illuminance: if night.0 { 0.0 } else { 12_000.0 },
             color: if sunset {
                 Color::srgb(1.0, 0.62, 0.35)
@@ -413,6 +417,13 @@ fn spawn_camera(
             },
             ..default()
         },
+        CascadeShadowConfigBuilder {
+            minimum_distance: 0.1,
+            first_cascade_far_bound: 1_000.0,
+            maximum_distance: 20_000.0,
+            ..default()
+        }
+        .build(),
         if sunset {
             Transform::from_xyz(-10.0, 1.0, -2.0).looking_at(Vec3::ZERO, Vec3::Y)
         } else {

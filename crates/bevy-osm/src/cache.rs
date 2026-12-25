@@ -7,6 +7,7 @@ use crate::{
     chunk::{ensure_cache_dir_exists, get_chunk_for_coord},
     config::{OSMConfig, RasterTileSource},
 };
+use bevy::image::{ImageLoaderSettings, ImageSampler};
 use bevy::prelude::*;
 
 const ELEVATION_BASE_URL: &str = "https://tiles.mapterhorn.com";
@@ -75,10 +76,15 @@ pub fn load_raster_tile_for_chunk(
     config: &OSMConfig,
     asset_server: &Res<AssetServer>,
 ) -> Handle<Image> {
-    asset_server.load(
-        get_raster_download_url(zxy, &config.raster_tile_source)
-            .expect("Could not get session after retrying"),
-    )
+    asset_server
+        .load_builder()
+        .with_settings(|settings: &mut ImageLoaderSettings| {
+            settings.sampler = ImageSampler::Descriptor(crate::texture::sampler(false));
+        })
+        .load(
+            get_raster_download_url(zxy, &config.raster_tile_source)
+                .expect("Could not get session after retrying"),
+        )
 }
 
 #[cfg(target_arch = "wasm32")]

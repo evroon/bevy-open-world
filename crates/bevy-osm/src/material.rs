@@ -1,9 +1,9 @@
 use bevy::{
     color::LinearRgba,
-    image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
+    image::{ImageLoaderSettings, ImageSampler},
     prelude::{
-        Assets, Color, Cuboid, FromWorld, Handle, Mesh, Resource, StandardMaterial, Vec3, World,
-        default,
+        Assets, Color, Cuboid, FromWorld, Handle, Image, Mesh, Resource, StandardMaterial, Vec3,
+        World, default,
     },
 };
 use std::collections::HashMap;
@@ -161,20 +161,17 @@ pub struct MapMaterialHandle {
     pub textured_roads: Vec<Handle<StandardMaterial>>,
     pub glowing_facades: Vec<Handle<StandardMaterial>>,
     pub unknown_building_roof: Handle<StandardMaterial>,
+    pub textures: Vec<Handle<Image>>,
 }
 impl FromWorld for MapMaterialHandle {
     fn from_world(world: &mut World) -> Self {
         let asset_server = world.resource::<bevy::prelude::AssetServer>();
-        let load = |path: String, srgb: bool| {
+        let load = |path: String, srgb: bool| -> Handle<Image> {
             asset_server
                 .load_builder()
                 .with_settings(move |settings: &mut ImageLoaderSettings| {
                     settings.is_srgb = srgb;
-                    settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        ..default()
-                    });
+                    settings.sampler = ImageSampler::Descriptor(crate::texture::sampler(true));
                 })
                 .load(path)
         };
@@ -231,6 +228,14 @@ impl FromWorld for MapMaterialHandle {
             load("textures/streets-gl/facades/window0_glow.png".into(), true),
             load("textures/streets-gl/facades/window1_glow.png".into(), true),
         ];
+        let textures = facades
+            .iter()
+            .chain(&roof_textures)
+            .chain(&road_textures)
+            .flat_map(|(diffuse, normal, mask)| [diffuse.clone(), normal.clone(), mask.clone()])
+            .chain([glass_glow.clone()])
+            .chain(window_glow.iter().cloned())
+            .collect();
         let mut standard_materials = world.resource_mut::<Assets<StandardMaterial>>();
         let mut textured_facades = Vec::new();
         let mut glowing_facades = Vec::new();
@@ -351,6 +356,7 @@ impl FromWorld for MapMaterialHandle {
         });
 
         Self {
+            textures,
             textured_facades,
             textured_roofs,
             textured_roads,

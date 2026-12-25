@@ -20,6 +20,7 @@ on:
       - crates/bevy-osm/src/theme.rs
       - crates/bevy-osm/src/lighting.rs
       - crates/bevy-osm/src/material.rs
+      - crates/bevy-osm/src/texture.rs
       - crates/bevy-osm/src/building.rs
       - assets/textures/streets-gl/**
 

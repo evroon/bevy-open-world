@@ -25,6 +25,7 @@ use crate::{
 use bevy::{
     camera::primitives::MeshAabb,
     ecs::{system::SystemState, world::CommandQueue},
+    light::NotShadowCaster,
     mesh::VertexAttributeValues,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future},
@@ -493,6 +494,7 @@ pub fn load_chunk(
                         },
                         Shape,
                         OSMStroke,
+                        NotShadowCaster,
                     ))
                     .id();
                 world.entity_mut(chunk_entity).add_child(stroke);
@@ -537,6 +539,7 @@ pub fn load_chunk(
                             Visibility::Hidden
                         },
                         OSMLight,
+                        NotShadowCaster,
                     ))
                     .id();
 
@@ -575,6 +578,7 @@ pub fn load_chunk(
                             Visibility::Hidden
                         },
                         OSMBuildingLight,
+                        NotShadowCaster,
                     ))
                     .id();
                 world.entity_mut(chunk_entity).add_child(window);
