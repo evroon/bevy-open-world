@@ -1,13 +1,20 @@
 // A shader that creates water ripples by overlaying 4 normal maps on top of one
 // another.
 //
-// This is used in the `ssr` example. It only supports deferred rendering.
-
+#import bevy_pbr::{
+    pbr_fragment::pbr_input_from_standard_material,
+}
+#ifdef PREPASS_PIPELINE
 #import bevy_pbr::{
     pbr_deferred_functions::deferred_output,
-    pbr_fragment::pbr_input_from_standard_material,
     prepass_io::{VertexOutput, FragmentOutput},
 }
+#else
+#import bevy_pbr::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+}
+#endif
 #import bevy_render::globals::Globals
 
 // Parameters to the water shader.
@@ -53,7 +60,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Create the PBR input.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // Bump the normal.
-    pbr_input.N = sample_noise(in.uv, globals.time);
+    pbr_input.N = sample_noise(in.world_position.xz * 0.00001, globals.time);
     // Send the rest to the deferred shader.
+#ifdef PREPASS_PIPELINE
     return deferred_output(in, pbr_input);
+#else
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+    return out;
+#endif
 }

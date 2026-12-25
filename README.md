@@ -23,6 +23,7 @@ are unavailable. The scheduled/manual workflow regenerates the OSM JPEGs. If the
 a pull request for `master` or pushes directly to the selected branch otherwise. The screenshot regression test keeps its PNG baseline and uses a
 deterministic local scene, with no OSM or raster-tile requests, and allows up to 2% mean pixel error:
 `cargo test --test screenshot`.
+The OSM renderer draws water polygons and mapped waterways using the existing animated water material.
 On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set `WGPU_BACKEND=vulkan`
 and `VK_ICD_FILENAMES` to the `lvp_icd*.json` file under `/usr/share/vulkan/icd.d`, and run under
 Xvfb.

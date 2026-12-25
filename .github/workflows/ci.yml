@@ -21,10 +21,14 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
             target/
           # Compiled artifacts in target/ depend on the runner's glibc.
-          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
 
       - uses: actions-rs/toolchain@v1
         with:
@@ -65,9 +69,13 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
             target/
-          key: ${{ runner.os }}-cargo-stable-lint
+          key: ${{ runner.os }}-cargo-stable-lint-src-v2
+          restore-keys: |
+            ${{ runner.os }}-cargo-stable-lint
 
       - uses: actions-rs/toolchain@v1
         with:
@@ -98,10 +106,13 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
             target/
-          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-src-v2-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-src-v2-
             ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-
 
       - uses: actions-rs/toolchain@v1

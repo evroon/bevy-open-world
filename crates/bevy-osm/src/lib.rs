@@ -17,6 +17,7 @@ mod texture;
 pub mod theme;
 pub mod ui;
 pub mod vector;
+pub mod water;
 
 use crate::{
     assets::mvt::{MVTAsset, MVTAssetLoader},
@@ -34,6 +35,7 @@ use crate::{
 use bevy::{diagnostic::FrameTimeDiagnosticsPlugin, prelude::*};
 use bevy_egui::EguiPrimaryContextPass;
 use bevy_terrain::{
+    WaterMaterialPlugin,
     mesh::build_mesh_cache,
     quadtree::{QuadTree, QuadTreeConfig},
     system::update_terrain_quadtree,
@@ -43,7 +45,11 @@ pub struct OSMPlugin;
 
 impl Plugin for OSMPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<WaterMaterialPlugin>() {
+            app.add_plugins(WaterMaterialPlugin);
+        }
         app.init_resource::<MapMaterialHandle>()
+            .init_resource::<water::MapWaterMaterial>()
             .init_resource::<MapMeshHandle>()
             .init_resource::<OSMConfig>()
             .init_resource::<OSMPerformance>()

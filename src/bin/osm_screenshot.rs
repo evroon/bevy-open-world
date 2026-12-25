@@ -146,7 +146,6 @@ fn main() {
                 ..default()
             })
             .add_plugins((OSMPlugin, EguiPlugin::default()));
-            // Raster tiles show water without flooding land below sea level.
             app.add_systems(Startup, spawn_camera)
                 .add_systems(Last, capture_screenshot);
         }

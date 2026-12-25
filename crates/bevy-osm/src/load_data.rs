@@ -21,6 +21,7 @@ use crate::{
     schema::layer::OMTLayer,
     tag::Tag,
     theme::get_way_build_instruction_openfreemap_for_chunk,
+    water::MapWaterMaterial,
 };
 use bevy::{
     camera::primitives::MeshAabb,
@@ -119,6 +120,7 @@ pub fn load_unloaded_chunks(
     mut materials: ResMut<Assets<StandardMaterial>>,
     map_materials: Res<MapMaterialHandle>,
     map_meshes: Res<MapMeshHandle>,
+    water_material: Res<MapWaterMaterial>,
     mut chunks_to_load: Query<(Entity, &Chunk), Without<ChunkLoaded>>,
     asset_server: Res<AssetServer>,
     images: Res<Assets<Image>>,
@@ -136,6 +138,7 @@ pub fn load_unloaded_chunks(
                 &mut materials,
                 &map_materials,
                 &map_meshes,
+                &water_material,
                 &images,
                 &mvt_assets,
                 &config,
@@ -242,6 +245,7 @@ pub fn load_chunk(
     materials: &mut ResMut<Assets<StandardMaterial>>,
     map_materials: &Res<MapMaterialHandle>,
     _map_meshes: &Res<MapMeshHandle>,
+    water_material: &Res<MapWaterMaterial>,
     images: &Res<Assets<Image>>,
     mvt_assets: &Res<Assets<MVTAsset>>,
     config: &Res<OSMConfig>,
@@ -258,7 +262,7 @@ pub fn load_chunk(
     let mvt = mvt_assets
         .get(vector)
         .expect("MVT should have loaded by now")
-        .instructions
+        .tile
         .clone();
 
     let thread_pool = AsyncComputeTaskPool::get();
@@ -275,18 +279,26 @@ pub fn load_chunk(
     let textured_surfaces = config.textured_surfaces;
     let vector_entity = commands.spawn_empty().id();
     let vector_chunk = chunk.clone();
+    let water_material = water_material.0.clone();
 
     let vector_task = thread_pool.spawn(async move {
         let mut computed_strokes: Vec<(Mesh, Option<usize>)> = Vec::new();
         let mut computed_buildings: Vec<(Mesh, BuildingSurface)> = Vec::new();
         let mut lights = LightMeshes::default();
 
-        for (tags, layer, source_polygon) in &mvt {
+        let water_mesh = crate::water::build_water_mesh(&mvt, &vector_chunk, &heightmap);
+        for (tags, layer, source_polygon) in &mvt.instructions {
             let mut light_polygon = source_polygon.clone();
             remap_to_chunk(&mut light_polygon, &vector_chunk);
             let overzoom = (vector_chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
             let source_size = vector_chunk.get_size_in_meters() * (1 << overzoom) as f32;
-            if !redundant_airport_polygon(tags, layer, source_polygon, &mvt, source_size) {
+            if !redundant_airport_polygon(
+                tags,
+                layer,
+                source_polygon,
+                &mvt.instructions,
+                source_size,
+            ) {
                 lights.path(tags, layer, &light_polygon, &vector_chunk, &heightmap);
             }
             if *layer == crate::schema::layer::OMTLayer::Aeroway
@@ -457,6 +469,7 @@ pub fn load_chunk(
                 .get_mut(world)
                 .unwrap();
 
+            let water_handle = water_mesh.map(|mesh| meshes.add(mesh));
             let stroke_handles: Vec<_> = computed_strokes
                 .into_iter()
                 .map(|(mesh, road)| (meshes.add(mesh), road))
@@ -479,6 +492,16 @@ pub fn load_chunk(
                 })
                 .collect();
 
+            if let Some(handle) = water_handle {
+                let water = world
+                    .spawn((
+                        Mesh3d(handle),
+                        MeshMaterial3d(water_material),
+                        NotShadowCaster,
+                    ))
+                    .id();
+                world.entity_mut(chunk_entity).add_child(water);
+            }
             for (handle, road) in stroke_handles {
                 let stroke = world
                     .spawn((
