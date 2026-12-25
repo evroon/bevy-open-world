@@ -1,4 +1,3 @@
-use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use geo::algorithm::TriangulateEarcut;
@@ -88,10 +87,7 @@ pub fn build_building_mesh(building: &Building) -> Mesh {
 fn build_wall_mesh(building: &Building) -> Mesh {
     let wall = Wall::new(&building.line, building.height);
 
-    let mut wall_mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    );
+    let mut wall_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
 
     wall_mesh.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,
@@ -109,10 +105,7 @@ fn build_wall_mesh(building: &Building) -> Mesh {
 }
 
 fn build_roof_mesh(building: &Building) -> Mesh {
-    let mut roof_mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    );
+    let mut roof_mesh = Mesh::new(PrimitiveTopology::TriangleList, Default::default());
     roof_mesh.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,
         VertexAttributeValues::from(building.vertices.clone()),

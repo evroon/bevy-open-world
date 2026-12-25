@@ -296,6 +296,7 @@ fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
     } else {
         Vec3::new(0.0, 200.0, 260.0)
     };
+    // Keep the screenshot camera close enough to request building-detail vector tiles.
     commands.spawn((
         Camera3d::default(),
         NoIndirectDrawing,

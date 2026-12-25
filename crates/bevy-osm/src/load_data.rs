@@ -10,6 +10,7 @@ use crate::{
     theme::get_way_build_instruction_openfreemap,
 };
 use bevy::{
+    camera::primitives::MeshAabb,
     ecs::{system::SystemState, world::CommandQueue},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future},
@@ -202,9 +203,16 @@ pub fn load_chunk(
                 .map(|m| meshes.add(m))
                 .collect();
 
-            let building_handles: Vec<Mesh3d> = merged_buildings
+            let building_handles: Vec<_> = merged_buildings
                 .into_iter()
-                .map(|m| Mesh3d(meshes.add(m)))
+                .filter_map(|mesh| {
+                    // Attach bounds before the renderer extracts the mesh.
+                    let Some(bounds) = mesh.compute_aabb() else {
+                        warn!("Ignoring OSM building mesh without bounds");
+                        return None;
+                    };
+                    Some((Mesh3d(meshes.add(mesh)), bounds))
+                })
                 .collect();
 
             for handle in stroke_handles {
@@ -224,10 +232,11 @@ pub fn load_chunk(
                 world.entity_mut(chunk_entity).add_child(stroke);
             }
 
-            for mesh3d in building_handles {
+            for (mesh3d, bounds) in building_handles {
                 let bm = world
                     .spawn((
                         mesh3d,
+                        bounds,
                         MeshMaterial3d(building_material.clone()),
                         Transform::IDENTITY,
                         if buildings_visible {
