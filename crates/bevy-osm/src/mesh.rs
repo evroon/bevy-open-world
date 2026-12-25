@@ -117,6 +117,7 @@ pub fn spawn_stroke_mesh(points: Vec<Point>, instruction: StrokeInstruction) -> 
     for p in points[1..].iter() {
         path_builder.line_to(*p);
     }
+    path_builder.end(false);
 
     let mut buffers = VertexBuffers::new();
     let mut tess = StrokeTessellator::new();
@@ -186,4 +187,23 @@ pub fn build_mesh(buffers: &VertexBuffers, z: f32) -> Mesh {
     );
 
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stroke_mesh_finalizes_open_path_before_tessellation() {
+        let mesh = spawn_stroke_mesh(
+            vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)],
+            StrokeInstruction {
+                color: Color::WHITE,
+                width: 1.0,
+                polygon: Vec::new(),
+            },
+        );
+
+        assert!(mesh.indices().is_some());
+    }
 }
