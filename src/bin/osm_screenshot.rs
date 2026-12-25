@@ -112,7 +112,11 @@ fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Bevy OpenStreetMap screenshot".into(),
-                    resolution: (1280, 720).into(),
+                    resolution: if matches!(scene, Scene::Osm) {
+                        (2560, 1440).into()
+                    } else {
+                        (1280, 720).into()
+                    },
                     ..default()
                 }),
                 ..default()
