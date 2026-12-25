@@ -1,4 +1,13 @@
-use std::{env, path::PathBuf, process, time::Duration};
+use std::{
+    env,
+    path::PathBuf,
+    process,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use bevy::{
     DefaultPlugins,
@@ -9,7 +18,8 @@ use bevy::{
 };
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
-    OSMPlugin, chunk::Chunk, config::OSMConfig, load_data::ComputeVectorTile, location::Location,
+    OSMPlugin, chunk::Chunk, config::OSMConfig, load_data::ComputeVectorTile,
+    load_data::FlatElevation, location::Location,
 };
 use bevy_terrain::{
     WaterPlugin,
@@ -31,6 +41,7 @@ struct Options {
     location: Location,
     output: PathBuf,
     settle_time: Duration,
+    flat_elevation: bool,
 }
 
 #[derive(Resource)]
@@ -41,6 +52,7 @@ struct ScreenshotOptions {
     settled: Duration,
     since_capture: Duration,
     requested: bool,
+    failed: Arc<AtomicBool>,
 }
 
 fn main() {
@@ -57,7 +69,9 @@ fn main() {
         location,
         output,
         settle_time,
+        flat_elevation,
     } = options;
+    let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(ScreenshotOptions {
         output,
@@ -66,6 +80,7 @@ fn main() {
         settled: Duration::ZERO,
         since_capture: Duration::ZERO,
         requested: false,
+        failed: failed.clone(),
     })
     .add_plugins(
         DefaultPlugins
@@ -89,6 +104,9 @@ fn main() {
 
     match scene {
         Scene::Osm => {
+            if flat_elevation {
+                app.insert_resource(FlatElevation);
+            }
             app.insert_resource(DefaultOpaqueRendererMethod::deferred())
                 .insert_resource(OSMConfig {
                     location,
@@ -106,6 +124,9 @@ fn main() {
     }
 
     app.run();
+    if failed.load(Ordering::Relaxed) {
+        process::exit(1);
+    }
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -113,6 +134,7 @@ fn parse_args() -> Result<Options, String> {
     let mut location_name = "monaco".to_owned();
     let mut output = None;
     let mut settle_seconds = 1.0_f64;
+    let mut flat_elevation = false;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -121,7 +143,7 @@ fn parse_args() -> Result<Options, String> {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol] \
-                     [--output PATH] [--settle-seconds SECONDS]"
+                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation]"
                 );
                 process::exit(0);
             }
@@ -152,6 +174,7 @@ fn parse_args() -> Result<Options, String> {
                     return Err("--settle-seconds must be between 0 and 60 seconds".into());
                 }
             }
+            "--flat-elevation" => flat_elevation = true,
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
@@ -186,6 +209,7 @@ fn parse_args() -> Result<Options, String> {
         location,
         output,
         settle_time: Duration::from_secs_f64(settle_seconds),
+        flat_elevation,
     })
 }
 
@@ -306,6 +330,7 @@ fn capture_screenshot(
     }
     if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!("Timed out waiting for OpenStreetMap assets to finish loading");
+        options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
     }
 }
@@ -334,6 +359,7 @@ fn capture_screenshot_without_assets(
     }
     if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!("Timed out waiting to capture the simple scene");
+        options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
     }
 }

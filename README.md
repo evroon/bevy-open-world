@@ -15,7 +15,8 @@
 
 OSM screenshots can be regenerated after visible map chunks finish loading with
 `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.png`.
-Use `amsterdam` or `schiphol` for the other views. The scheduled/manual workflow regenerates all
+Use `amsterdam` or `schiphol` for the other views. Add `--flat-elevation` when terrain elevation
+tiles are unavailable; the workflow uses this mode. The scheduled/manual workflow regenerates all
 three OSM images and opens a pull request when they change. The screenshot regression test uses a
 deterministic local scene, with no OSM or raster-tile requests, and allows up to 2% mean pixel error:
 `cargo test --test screenshot`.

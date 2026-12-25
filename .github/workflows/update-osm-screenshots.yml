@@ -71,7 +71,9 @@ jobs:
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
               --output ".github/screenshots/$location.png" \
-              --settle-seconds 3
+              --settle-seconds 3 \
+              --flat-elevation
+            test -s ".github/screenshots/$location.png"
           done
 
       - name: Open pull request with updated screenshots
