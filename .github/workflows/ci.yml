@@ -109,9 +109,12 @@ jobs:
             ~/.cargo/registry/src/
             ~/.cargo/git/db/
             ~/.cargo/git/checkouts/
+            ~/.rustup/toolchains/nightly-2026-12-25-x86_64-unknown-linux-gnu/
             target/
-          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-src-v2-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          # udeps tracks compiler binaries, so preserve the pinned sysroot's timestamps.
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-sysroot-v3-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-sysroot-v3-
             ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-src-v2-
             ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-
 
@@ -132,12 +135,6 @@ jobs:
           if ! command -v cargo-udeps >/dev/null; then
             cargo install cargo-udeps --version 0.1.61 --locked
           fi
-
-      - name: Diagnose cache
-        run: |
-          du -sh target ~/.cargo/registry/src ~/.cargo/git/checkouts
-          ls -la target/debug/.fingerprint | head
-          find target/debug/.fingerprint -path '*proc-macro2*' -maxdepth 2 -type f | head
 
       - name: Check unused dependencies
         uses: actions-rs/cargo@v1
