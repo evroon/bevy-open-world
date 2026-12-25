@@ -1,4 +1,5 @@
 use core::{
+    any::TypeId,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -7,25 +8,19 @@ use std::{env, path::PathBuf, process, sync::Arc};
 use bevy::{
     DefaultPlugins,
     asset::AssetMetaCheck,
-    camera::{Exposure, Hdr},
-    core_pipeline::tonemapping::Tonemapping,
-    pbr::DefaultOpaqueRendererMethod,
+    camera::visibility::VisibleEntities,
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
 };
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
     OSMPlugin,
     chunk::Chunk,
     config::OSMConfig,
-    load_data::ComputeVectorTile,
-    load_data::{FlatElevation, OSMBuilding},
+    load_data::{ComputeVectorTile, FlatElevation, OSMBuilding},
     location::Location,
 };
-use bevy_terrain::{
-    camera::setup_lighting_for_open_world,
-    quadtree::{ChunkLoaded, QuadTreeNodeComponent},
-};
+use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
 const SCREENSHOT_WRITE_GRACE_PERIOD: Duration = Duration::from_secs(2);
@@ -105,20 +100,19 @@ fn main() {
     match scene {
         Scene::Osm => {
             if flat_elevation {
-                app.insert_resource(FlatElevation);
+                app.init_resource::<FlatElevation>();
             }
-            app.insert_resource(DefaultOpaqueRendererMethod::deferred())
-                .insert_resource(OSMConfig {
-                    location,
-                    ui_visible: false,
-                    ..default()
-                })
-                .add_plugins((OSMPlugin, EguiPlugin::default()));
+            app.insert_resource(OSMConfig {
+                location,
+                ui_visible: false,
+                ..default()
+            })
+            .add_plugins((OSMPlugin, EguiPlugin::default()));
             if !flat_elevation {
                 app.add_plugins(bevy_terrain::WaterPlugin);
             }
-            app.add_systems(Startup, (setup_lighting_for_open_world, spawn_camera))
-                .add_systems(Update, capture_screenshot);
+            app.add_systems(Startup, spawn_camera)
+                .add_systems(Last, capture_screenshot);
         }
         Scene::Simple => {
             app.add_systems(Startup, (setup_simple_scene, spawn_simple_camera))
@@ -289,19 +283,28 @@ fn spawn_simple_camera(mut commands: Commands) {
     ));
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera(mut commands: Commands, config: Res<OSMConfig>) {
+    let position = if config.location == Location::Schiphol {
+        Vec3::new(0.0, 300.0, 480.0)
+    } else {
+        Vec3::new(0.0, 200.0, 260.0)
+    };
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 300.0, 600.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
             near: 0.1,
             far: 100_000.0,
             ..default()
         }),
-        Exposure { ev100: 13.0 },
-        Tonemapping::AcesFitted,
-        Hdr,
-        Msaa::Off,
+    ));
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: true,
+            illuminance: 12_000.0,
+            ..default()
+        },
+        Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
 
@@ -315,22 +318,30 @@ fn capture_screenshot(
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
+    camera: Single<&VisibleEntities, With<Camera3d>>,
     building_meshes: Query<(), With<OSMBuilding>>,
 ) {
     options.elapsed += time.delta();
 
     if options.requested {
         options.since_capture += time.delta();
-        if options.since_capture >= SCREENSHOT_WRITE_GRACE_PERIOD {
-            app_exit.write(AppExit::Success);
+        if options.since_capture >= SCREENSHOT_TIMEOUT {
+            eprintln!("Timed out waiting for the OSM screenshot readback");
+            options.failed.store(true, Ordering::Relaxed);
+            app_exit.write(AppExit::error());
         }
         return;
     }
 
+    let visible_buildings = camera
+        .iter(TypeId::of::<Mesh3d>())
+        .filter(|entity| building_meshes.contains(**entity))
+        .count();
     let ready = !loaded_chunks.is_empty()
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
-        && pending_chunks.is_empty();
+        && pending_chunks.is_empty()
+        && visible_buildings > 0;
     if ready {
         options.settled += time.delta();
     } else {
@@ -338,24 +349,52 @@ fn capture_screenshot(
     }
 
     if ready && options.settled >= options.settle_time {
-        let building_mesh_count = building_meshes.iter().count();
-        eprintln!("Loaded {building_mesh_count} OSM building meshes");
-        if building_mesh_count == 0 {
-            eprintln!("No OSM building meshes were loaded before capture");
-            options.failed.store(true, Ordering::Relaxed);
-            app_exit.write(AppExit::error());
-            return;
-        }
+        eprintln!("Capturing OSM scene with {visible_buildings} visible building meshes");
 
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(options.output.clone()));
+            .observe(save_osm_screenshot);
         options.requested = true;
-    }
-    if options.elapsed >= SCREENSHOT_TIMEOUT {
-        eprintln!("Timed out waiting for OpenStreetMap assets to finish loading");
+    } else if options.elapsed >= SCREENSHOT_TIMEOUT {
+        eprintln!(
+            "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
+             {} pending chunks, {} vector tasks, {visible_buildings} visible building meshes",
+            loaded_chunks.iter().count(),
+            loading_chunks.iter().count(),
+            pending_chunks.iter().count(),
+            vector_tasks.iter().count(),
+        );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
+    }
+}
+
+fn save_osm_screenshot(
+    capture: On<ScreenshotCaptured>,
+    options: Res<ScreenshotOptions>,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    let result = capture
+        .image
+        .clone()
+        .try_into_dynamic()
+        .map_err(|error| error.to_string())
+        .and_then(|image| {
+            image
+                .to_rgb8()
+                .save(&options.output)
+                .map_err(|error| error.to_string())
+        });
+    match result {
+        Ok(()) => {
+            eprintln!("Screenshot saved to {}", options.output.display());
+            app_exit.write(AppExit::Success);
+        }
+        Err(error) => {
+            eprintln!("Could not save {}: {error}", options.output.display());
+            options.failed.store(true, Ordering::Relaxed);
+            app_exit.write(AppExit::error());
+        }
     }
 }
 
