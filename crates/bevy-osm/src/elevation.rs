@@ -13,12 +13,12 @@ use bevy_terrain::{
 };
 
 use crate::{
+    cache::MAX_ELEVATION_TILE_ZOOM,
     chunk::Chunk,
     config::{OSMConfig, RasterTileSource},
 };
 use bevy::prelude::*;
 
-const HEIGHT_OFFSET: f32 = 130.0;
 pub const TILE_VERTEX_COUNT: i32 = 64;
 pub const TILE_PIXEL_COUNT: i32 = 512;
 const DOWNSAMPLE_FACTOR: i32 = TILE_PIXEL_COUNT / TILE_VERTEX_COUNT;
@@ -26,18 +26,42 @@ const DOWNSAMPLE_FACTOR: i32 = TILE_PIXEL_COUNT / TILE_VERTEX_COUNT;
 /// Source: https://github.com/tilezen/joerd/blob/master/docs/formats.md
 pub fn elevation_color_to_height_meters(c: Color) -> f32 {
     let lin_color = c.to_srgba();
-    (lin_color.red * 256.0 * 256.0 + lin_color.green * 256.0 + lin_color.blue)
+    (lin_color.red * 256.0 * 255.0 + lin_color.green * 255.0 + lin_color.blue * (255.0 / 256.0))
         - 32768.0
-        - HEIGHT_OFFSET
 }
 
 pub fn get_elevation_local(image: &Image, local_coords: IVec2) -> f32 {
+    get_elevation_at_pixel(image, local_elevation_pixel(local_coords, 1, IVec2::ZERO))
+}
+
+pub fn get_elevation_local_for_chunk(image: &Image, local_coords: IVec2, chunk: &Chunk) -> f32 {
+    get_elevation_at_pixel(image, chunk_elevation_pixel(local_coords, chunk))
+}
+
+fn chunk_elevation_pixel(local_coords: IVec2, chunk: &Chunk) -> IVec2 {
+    let overzoom = (chunk.z as u8).saturating_sub(MAX_ELEVATION_TILE_ZOOM);
+    let factor = 1_i32 << overzoom;
+    let subtile = IVec2::new(chunk.x.rem_euclid(factor), chunk.y.rem_euclid(factor));
+    local_elevation_pixel(local_coords, factor, subtile)
+}
+
+fn local_elevation_pixel(local_coords: IVec2, factor: i32, subtile: IVec2) -> IVec2 {
+    let sample_pixel = |local: i32, offset: i32| {
+        ((offset * TILE_VERTEX_COUNT + local) * DOWNSAMPLE_FACTOR + factor / 2) / factor
+    };
+    IVec2::new(
+        sample_pixel(local_coords.x, subtile.x),
+        sample_pixel(local_coords.y, subtile.y),
+    )
+}
+
+fn get_elevation_at_pixel(image: &Image, pixel: IVec2) -> f32 {
     elevation_color_to_height_meters(
         image
             .get_color_at(
                 // Clamp to border
-                (DOWNSAMPLE_FACTOR * local_coords.x).clamp(0, TILE_PIXEL_COUNT - 1) as u32,
-                (DOWNSAMPLE_FACTOR * local_coords.y).clamp(0, TILE_PIXEL_COUNT - 1) as u32,
+                pixel.x.clamp(0, TILE_PIXEL_COUNT - 1) as u32,
+                pixel.y.clamp(0, TILE_PIXEL_COUNT - 1) as u32,
             )
             .unwrap(),
     )
@@ -80,7 +104,7 @@ pub fn spawn_elevation_meshes(
         .map(|(x_local, y_local, ..)| {
             (
                 (x_local, y_local),
-                get_elevation_local(heightmap, IVec2::new(x_local, y_local)),
+                get_elevation_local_for_chunk(heightmap, IVec2::new(x_local, y_local), &chunk),
             )
         })
         .collect::<HeightMap>();
@@ -103,4 +127,42 @@ pub fn spawn_elevation_meshes(
         .id();
     commands.entity(entity).insert(ChunkLoaded);
     commands.entity(entity).add_child(mesh);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrarium_pixels_decode_to_meters() {
+        assert!(elevation_color_to_height_meters(Color::srgb_u8(128, 0, 0)).abs() < 0.01);
+        assert!(
+            (elevation_color_to_height_meters(Color::srgb_u8(128, 42, 128)) - 42.5).abs() < 0.01
+        );
+    }
+
+    #[test]
+    fn overzoomed_chunks_sample_their_subtile_of_the_mapterhorn_parent() {
+        let chunk = Chunk {
+            x: 4_263,
+            y: 2_991,
+            z: 13,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::ZERO, &chunk),
+            IVec2::splat(256)
+        );
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::splat(63), &chunk),
+            IVec2::splat(508)
+        );
+        assert_eq!(
+            crate::cache::mapterhorn_tile_for_chunk((chunk.z as u8, chunk.x, chunk.y)),
+            (12, 2_131, 1_495)
+        );
+    }
 }

@@ -1,0 +1,114 @@
+name: Update ADS-B screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [automatic-engine]
+    paths:
+      - .github/workflows/update-adsb-screenshots.yml
+      - scripts/filter_adsblol.py
+      - scripts/test_filter_adsblol.py
+      - src/bin/osm_screenshot.rs
+      - crates/bevy-adsb/**
+      - crates/bevy-osm/src/lib.rs
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: write
+
+concurrency:
+  group: adsb-screenshots-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref == 'refs/heads/automatic-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-osm-screenshots
+
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          components: rustfmt
+          override: true
+
+      - name: Install Linux rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd_path"
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_filter_adsblol.py' -v
+          cargo fmt --all -- --check
+          cargo build --bin osm-screenshot
+
+      - name: Fetch and render ADS-B tracks
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/adsb"
+          for location in schiphol london; do
+            if [ "$location" = schiphol ]; then
+              set -- 52.319136 4.750118 40
+            else
+              set -- 51.509865 -0.118092 200
+            fi
+            python3 scripts/filter_adsblol.py 2025-12-30 \
+              --center "$1" "$2" --radius-km "$3" \
+              --output "$RUNNER_TEMP/adsb/$location.csv.gz"
+            gzip -dc "$RUNNER_TEMP/adsb/$location.csv.gz" > "$RUNNER_TEMP/adsb/$location.csv"
+            xvfb-run -a target/debug/osm-screenshot \
+              --location "$location" \
+              --adsb-csv "$RUNNER_TEMP/adsb/$location.csv" \
+              --output "$RUNNER_TEMP/adsb/$location-adsb.jpg" \
+              --flat-elevation --night --settle-seconds 3
+            test -s "$RUNNER_TEMP/adsb/$location-adsb.jpg"
+          done
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: adsb-screenshots
+          path: ${{ runner.temp }}/adsb/*-adsb.jpg
+          if-no-files-found: error
+
+      - name: Publish screenshots
+        run: |
+          cp "$RUNNER_TEMP"/adsb/{schiphol,london}-adsb.jpg .github/screenshots/
+          git add .github/screenshots/{schiphol,london}-adsb.jpg
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update ADS-B screenshots"
+          for attempt in 1 2 3; do
+            git fetch origin "$GITHUB_REF"
+            git rebase FETCH_HEAD
+            if git push origin "HEAD:$GITHUB_REF"; then
+              exit 0
+            fi
+          done
+          echo "Could not publish screenshots after concurrent branch updates" >&2
+          exit 1

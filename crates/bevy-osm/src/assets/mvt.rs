@@ -6,11 +6,11 @@ use bevy::{
 use mvt_reader::error::ParserError;
 use thiserror::Error;
 
-use crate::vector::{PolygonInstruction, parse_pbf};
+use crate::vector::{VectorTile, parse_pbf};
 
 #[derive(Asset, TypePath, Debug)]
 pub struct MVTAsset {
-    pub instructions: Vec<PolygonInstruction>,
+    pub tile: VectorTile,
 }
 
 #[derive(Default, TypePath)]
@@ -40,7 +40,7 @@ impl AssetLoader for MVTAssetLoader {
         reader.read_to_end(&mut bytes).await?;
 
         Ok(MVTAsset {
-            instructions: parse_pbf(bytes)?,
+            tile: parse_pbf(bytes)?,
         })
     }
 

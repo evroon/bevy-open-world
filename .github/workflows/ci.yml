@@ -4,6 +4,7 @@ permissions:
   contents: read
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -11,7 +12,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -20,9 +21,14 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
             target/
-          key: ${{ runner.os }}-cargo-stable-test
+          # Compiled artifacts in target/ depend on the runner's glibc.
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
 
       - uses: actions-rs/toolchain@v1
         with:
@@ -33,11 +39,25 @@ jobs:
         run: |
           sudo apt-get update;
           sudo apt-get install --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+        if: runner.os == 'linux'
+
+      - name: Select Mesa lavapipe ICD
+        run: |
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          if [ -z "$icd_path" ]; then
+            echo "Mesa lavapipe Vulkan ICD was not found" >&2
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
         if: runner.os == 'linux'
 
       - name: Build & run tests
-        run: cargo test --all-features --workspace
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a cargo test --all-features --workspace
 
   lint:
     runs-on: ubuntu-latest
@@ -49,9 +69,13 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
             target/
-          key: ${{ runner.os }}-cargo-stable-lint
+          key: ${{ runner.os }}-cargo-stable-lint-src-v2
+          restore-keys: |
+            ${{ runner.os }}-cargo-stable-lint
 
       - uses: actions-rs/toolchain@v1
         with:
@@ -73,7 +97,7 @@ jobs:
         run: cargo fmt --all -- --check
 
   cargo-udeps:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -82,13 +106,21 @@ jobs:
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
+            ~/.cargo/registry/src/
             ~/.cargo/git/db/
+            ~/.cargo/git/checkouts/
+            ~/.rustup/toolchains/nightly-2026-12-25-x86_64-unknown-linux-gnu/
             target/
-          key: ${{ runner.os }}-cargo-nightly-udeps-build
+          # udeps tracks compiler binaries, so preserve the pinned sysroot's timestamps.
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-sysroot-v3-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-sysroot-v3-
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-src-v2-
+            ubuntu-24.04-${{ runner.arch }}-cargo-nightly-2026-12-25-udeps-0.1.61-
 
       - uses: actions-rs/toolchain@v1
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-25
           override: true
 
       - name: Install dev packages
@@ -99,10 +131,10 @@ jobs:
         if: runner.os == 'linux'
 
       - name: Install cargo-udeps
-        uses: actions-rs/cargo@v1
-        with:
-          command: install
-          args: cargo-udeps --locked --force
+        run: |
+          if ! command -v cargo-udeps >/dev/null; then
+            cargo install cargo-udeps --version 0.1.61 --locked
+          fi
 
       - name: Check unused dependencies
         uses: actions-rs/cargo@v1

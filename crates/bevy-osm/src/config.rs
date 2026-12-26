@@ -51,6 +51,8 @@ pub struct OSMConfig {
     pub lights_visible: bool,
     pub buildings_visible: bool,
     pub strokes_visible: bool,
+    pub textured_buildings: bool,
+    pub textured_surfaces: bool,
 }
 
 impl Default for OSMConfig {
@@ -62,6 +64,8 @@ impl Default for OSMConfig {
             lights_visible: true,
             buildings_visible: true,
             strokes_visible: true,
+            textured_buildings: false,
+            textured_surfaces: false,
         }
     }
 }

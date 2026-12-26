@@ -1,0 +1,677 @@
+use core::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+use std::{env, path::PathBuf, process, sync::Arc};
+
+use bevy::{
+    DefaultPlugins,
+    asset::AssetMetaCheck,
+    camera::{Hdr, ScalingMode},
+    core_pipeline::tonemapping::Tonemapping,
+    light::{
+        Atmosphere, CascadeShadowConfigBuilder, DirectionalLightShadowMap,
+        atmosphere::ScatteringMedium,
+    },
+    pbr::AtmosphereSettings,
+    post_process::bloom::Bloom,
+    prelude::*,
+    render::{
+        RenderPlugin,
+        view::{
+            NoIndirectDrawing,
+            screenshot::{Screenshot, ScreenshotCaptured},
+        },
+    },
+};
+use bevy_adsb::history::{HistoricalTracks, HistoryDisplay, HistoryPlugin};
+use bevy_egui::EguiPlugin;
+use bevy_osm::{
+    OSMPlugin, RootTileRadius,
+    chunk::{Chunk, LAT_LON_TO_METERS_CONVERSION},
+    config::OSMConfig,
+    load_data::{ComputeVectorTile, FlatElevation, OSMBuilding},
+    location::Location,
+    material::MapMaterialHandle,
+};
+use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
+
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+enum Scene {
+    Osm,
+    Simple,
+}
+
+struct Options {
+    scene: Scene,
+    location: Location,
+    output: PathBuf,
+    settle_time: Duration,
+    flat_elevation: bool,
+    night: bool,
+    adsb_csv: Option<PathBuf>,
+}
+
+#[derive(Resource)]
+struct NightMode(bool);
+
+#[derive(Resource)]
+struct ScreenshotOptions {
+    output: PathBuf,
+    settle_time: Duration,
+    elapsed: Duration,
+    settled: Duration,
+    since_capture: Duration,
+    requested: bool,
+    failed: Arc<AtomicBool>,
+}
+
+fn main() {
+    let options = match parse_args() {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            process::exit(2);
+        }
+    };
+
+    let Options {
+        scene,
+        location,
+        output,
+        settle_time,
+        flat_elevation,
+        night,
+        adsb_csv,
+    } = options;
+    let failed = Arc::new(AtomicBool::new(false));
+    let mut app = App::new();
+    app.insert_resource(NightMode(night));
+    if let Some(path) = adsb_csv {
+        let tracks = HistoricalTracks::from_csv(&path).unwrap_or_else(|error| {
+            eprintln!("Could not load {}: {error}", path.display());
+            process::exit(1);
+        });
+        let current_time = tracks
+            .0
+            .iter()
+            .flatten()
+            .map(|point| point.time)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bounds = if location == Location::London {
+            app.insert_resource(RootTileRadius(2));
+            Rect::from_center_size(Vec2::ZERO, Vec2::new(300_000.0, 170_000.0))
+        } else {
+            Rect::from_center_size(Vec2::new(-2_000.0, -950.0), Vec2::splat(30_000.0))
+        };
+        app.insert_resource(HistoryDisplay {
+            origin: location.get_world_center(),
+            units_per_degree: LAT_LON_TO_METERS_CONVERSION,
+            current_time,
+            altitude_scale: 0.0,
+            trail_opacity: 0.08,
+            trail_seconds: None,
+            bounds,
+        })
+        .insert_resource(tracks)
+        .add_plugins(HistoryPlugin);
+    }
+    if night {
+        app.insert_resource(GlobalAmbientLight {
+            color: Color::WHITE,
+            brightness: 50.0,
+            ..default()
+        })
+        .insert_resource(ClearColor(Color::srgb(0.005, 0.008, 0.02)));
+    }
+    app.insert_resource(ScreenshotOptions {
+        output,
+        settle_time,
+        elapsed: Duration::ZERO,
+        settled: Duration::ZERO,
+        since_capture: Duration::ZERO,
+        requested: false,
+        failed: failed.clone(),
+    })
+    .add_plugins(
+        DefaultPlugins
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                file_path: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("assets")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Bevy OpenStreetMap screenshot".into(),
+                    resolution: if matches!(scene, Scene::Osm) {
+                        (2560, 1440).into()
+                    } else {
+                        (1280, 720).into()
+                    },
+                    ..default()
+                }),
+                ..default()
+            }),
+    );
+
+    match scene {
+        Scene::Osm => {
+            if flat_elevation {
+                app.init_resource::<FlatElevation>();
+            }
+            app.insert_resource(OSMConfig {
+                textured_buildings: true,
+                textured_surfaces: true,
+                lights_visible: night || location == Location::LondonCityAirport,
+                location,
+                ui_visible: false,
+                strokes_visible: true,
+                ..default()
+            })
+            .add_plugins((OSMPlugin, EguiPlugin::default()));
+            app.add_systems(Startup, spawn_camera)
+                .add_systems(Last, capture_screenshot);
+        }
+        Scene::Simple => {
+            app.add_systems(Startup, (setup_simple_scene, spawn_simple_camera))
+                .add_systems(Update, capture_screenshot_without_assets);
+        }
+    }
+
+    app.run();
+    if failed.load(Ordering::Relaxed) {
+        process::exit(1);
+    }
+}
+
+fn parse_args() -> Result<Options, String> {
+    let mut scene_name = "osm".to_owned();
+    let mut location_name = "monaco".to_owned();
+    let mut output = None;
+    let mut settle_seconds = 1.0_f64;
+    let mut flat_elevation = false;
+    let mut night = false;
+    let mut adsb_csv = None;
+    let mut args = env::args().skip(1);
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage: osm-screenshot [--scene osm|simple] \
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london] \
+                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night] \
+                     [--adsb-csv PATH]"
+                );
+                process::exit(0);
+            }
+            "--scene" => {
+                scene_name = args
+                    .next()
+                    .ok_or_else(|| "--scene requires a value".to_owned())?;
+            }
+            "--location" => {
+                location_name = args
+                    .next()
+                    .ok_or_else(|| "--location requires a value".to_owned())?;
+            }
+            "--output" => {
+                output = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--output requires a path".to_owned())?,
+                ));
+            }
+            "--settle-seconds" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--settle-seconds requires a number".to_owned())?;
+                settle_seconds = value
+                    .parse()
+                    .map_err(|_| format!("Invalid wait time: {value}"))?;
+                if !settle_seconds.is_finite() || !(0.0..=60.0).contains(&settle_seconds) {
+                    return Err("--settle-seconds must be between 0 and 60 seconds".into());
+                }
+            }
+            "--flat-elevation" => flat_elevation = true,
+            "--night" => night = true,
+            "--adsb-csv" => {
+                adsb_csv = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--adsb-csv requires a path".to_owned())?,
+                ));
+            }
+            _ => return Err(format!("Unknown argument: {arg}")),
+        }
+    }
+
+    let scene = match scene_name.as_str() {
+        "osm" => Scene::Osm,
+        "simple" => Scene::Simple,
+        _ => return Err(format!("Unsupported scene: {scene_name}")),
+    };
+    if night && !matches!(scene, Scene::Osm) {
+        return Err("--night can only be used with the osm scene".into());
+    }
+    let location = match location_name.as_str() {
+        "monaco" => Location::Monaco,
+        "amsterdam" => Location::Amsterdam,
+        "schiphol" => Location::Schiphol,
+        "lax" => Location::LosAngeles,
+        "manhattan" => Location::NewYork,
+        "london-city" => Location::LondonCityAirport,
+        "london" => Location::London,
+        _ => return Err(format!("Unsupported location: {location_name}")),
+    };
+    if adsb_csv.is_some()
+        && (!matches!(scene, Scene::Osm)
+            || !matches!(location, Location::Schiphol | Location::London))
+    {
+        return Err("--adsb-csv requires an osm scene at schiphol or london".into());
+    }
+    let output = output.unwrap_or_else(|| match scene {
+        Scene::Osm => {
+            let suffix = if night { "-night" } else { "" };
+            PathBuf::from(format!(".github/screenshots/{location_name}{suffix}.jpg"))
+        }
+        Scene::Simple => PathBuf::from(".github/screenshots/simple-scene.png"),
+    });
+    if !matches!(
+        output.extension().and_then(|extension| extension.to_str()),
+        Some("png" | "jpg" | "jpeg")
+    ) {
+        return Err("Screenshot output must use the .png, .jpg, or .jpeg extension".into());
+    }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create output directory: {error}"))?;
+    }
+
+    Ok(Options {
+        scene,
+        location,
+        output,
+        settle_time: Duration::from_secs_f64(settle_seconds),
+        flat_elevation,
+        night,
+        adsb_csv,
+    })
+}
+
+fn setup_simple_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.insert_resource(ClearColor(Color::srgb(0.76, 0.83, 0.88)));
+
+    let ground = materials.add(Color::srgb(0.19, 0.36, 0.30));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(22.0, 0.2, 22.0))),
+        MeshMaterial3d(ground),
+        Transform::from_xyz(0.0, -0.1, 0.0),
+    ));
+
+    let road = materials.add(Color::srgb(0.16, 0.18, 0.21));
+    for (position, size) in [
+        (Vec3::new(0.0, 0.02, 0.0), Vec3::new(22.0, 0.04, 1.4)),
+        (Vec3::new(0.0, 0.02, 0.0), Vec3::new(1.4, 0.04, 22.0)),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
+            MeshMaterial3d(road.clone()),
+            Transform::from_translation(position),
+        ));
+    }
+
+    let buildings = [
+        (
+            Vec3::new(-5.0, 1.2, -5.0),
+            Vec3::new(3.0, 2.4, 3.0),
+            Color::srgb(0.80, 0.42, 0.29),
+        ),
+        (
+            Vec3::new(5.0, 1.8, -5.0),
+            Vec3::new(3.4, 3.6, 3.0),
+            Color::srgb(0.88, 0.72, 0.43),
+        ),
+        (
+            Vec3::new(-5.0, 0.9, 5.0),
+            Vec3::new(3.2, 1.8, 3.4),
+            Color::srgb(0.74, 0.75, 0.66),
+        ),
+        (
+            Vec3::new(5.0, 1.4, 5.0),
+            Vec3::new(3.0, 2.8, 3.0),
+            Color::srgb(0.69, 0.49, 0.38),
+        ),
+    ];
+    for (position, size, color) in buildings {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
+            MeshMaterial3d(materials.add(color)),
+            Transform::from_translation(position),
+        ));
+    }
+
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: false,
+            illuminance: 8_000.0,
+            ..default()
+        },
+        Transform::from_xyz(-4.0, 12.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn spawn_simple_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(18.0, 22.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn spawn_camera(
+    mut commands: Commands,
+    config: Res<OSMConfig>,
+    night: Res<NightMode>,
+    history: Option<Res<HistoryDisplay>>,
+    mut scattering_mediums: ResMut<Assets<ScatteringMedium>>,
+) {
+    let overview = |viewport_height| {
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical { viewport_height },
+            far: 1_000_000.0,
+            ..OrthographicProjection::default_3d()
+        })
+    };
+    let (target, offset, projection) = match config.location {
+        Location::London if history.is_some() => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 180_000.0, 1.0),
+            overview(160_000.0),
+        ),
+        Location::Amsterdam => (
+            Vec3::new(-400.0, 0.0, 0.0),
+            Vec3::new(0.0, 1_100.0, 650.0),
+            overview(3_600.0),
+        ),
+        Location::Schiphol => (
+            // Center on the runway complex, west of the passenger terminals.
+            Vec3::new(-2_000.0, 0.0, -950.0),
+            Vec3::new(0.0, 2_250.0, 650.0),
+            overview(11_500.0),
+        ),
+        Location::LosAngeles => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 1_500.0, 350.0),
+            overview(1_750.0),
+        ),
+        Location::Monaco => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 2_300.0, 2_300.0),
+            overview(3_200.0),
+        ),
+        Location::NewYork => (
+            Vec3::new(-1_500.0, 170.0, -250.0),
+            Vec3::new(140.0, 35.0, 1_750.0),
+            Projection::Perspective(PerspectiveProjection {
+                far: 100_000.0,
+                ..default()
+            }),
+        ),
+        Location::LondonCityAirport => london_city_view(),
+        _ => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 200.0, 260.0),
+            Projection::Perspective(PerspectiveProjection {
+                near: 0.1,
+                far: 100_000.0,
+                ..default()
+            }),
+        ),
+    };
+    let mut camera = commands.spawn((
+        Camera3d::default(),
+        NoIndirectDrawing,
+        Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
+        projection,
+    ));
+    let sunset = config.location == Location::LondonCityAirport;
+    let atmosphere = sunset || config.location == Location::NewYork;
+    if night.0 || atmosphere {
+        camera.insert((Hdr, Tonemapping::TonyMcMapface, Bloom::NATURAL));
+    }
+    if atmosphere {
+        camera.insert(AtmosphereSettings::default());
+        commands.spawn(Atmosphere::earth(
+            scattering_mediums.add(ScatteringMedium::earth(256, 256)),
+        ));
+    }
+    commands.insert_resource(DirectionalLightShadowMap { size: 4096 });
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: !night.0,
+            illuminance: if night.0 { 0.0 } else { 12_000.0 },
+            color: if sunset {
+                Color::srgb(1.0, 0.62, 0.35)
+            } else {
+                Color::WHITE
+            },
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            minimum_distance: 0.1,
+            first_cascade_far_bound: 1_000.0,
+            maximum_distance: 20_000.0,
+            ..default()
+        }
+        .build(),
+        if sunset {
+            Transform::from_xyz(-10.0, 1.0, -2.0).looking_at(Vec3::ZERO, Vec3::Y)
+        } else {
+            Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y)
+        },
+    ));
+}
+
+fn london_city_view() -> (Vec3, Vec3, Projection) {
+    let perspective = PerspectiveProjection {
+        far: 100_000.0,
+        ..default()
+    };
+    let horizontal = Vec3::new(1_000.0, 0.0, 180.0);
+    let offset = horizontal + Vec3::Y * horizontal.length() * (perspective.fov * 0.5).tan() / 3.0;
+    (
+        Vec3::new(-350.0, 105.0 - offset.y, -180.0),
+        offset,
+        Projection::Perspective(perspective),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_screenshot(
+    time: Res<Time<Real>>,
+    mut options: ResMut<ScreenshotOptions>,
+    mut commands: Commands,
+    mut app_exit: MessageWriter<AppExit>,
+    loading_chunks: Query<(), (With<Chunk>, Without<ChunkLoaded>)>,
+    loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
+    vector_tasks: Query<(), With<ComputeVectorTile>>,
+    pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
+    building_meshes: Query<(), With<OSMBuilding>>,
+    config: Res<OSMConfig>,
+    map_materials: Res<MapMaterialHandle>,
+    materials: Res<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    history: Option<Res<HistoryDisplay>>,
+) {
+    options.elapsed += time.delta();
+
+    if options.requested {
+        wait_for_capture(&time, &mut options, &mut app_exit);
+        return;
+    }
+
+    let material_ready = |handle: &Handle<StandardMaterial>| {
+        materials.get(handle).is_some_and(|material| {
+            [
+                &material.base_color_texture,
+                &material.normal_map_texture,
+                &material.metallic_roughness_texture,
+            ]
+            .into_iter()
+            .all(|texture| {
+                texture
+                    .as_ref()
+                    .is_some_and(|texture| asset_server.is_loaded_with_dependencies(texture))
+            }) && material
+                .emissive_texture
+                .as_ref()
+                .is_none_or(|texture| asset_server.is_loaded_with_dependencies(texture))
+        })
+    };
+    let texture_ready = (!config.textured_buildings
+        || map_materials
+            .textured_facades
+            .iter()
+            .chain(&map_materials.textured_roofs)
+            .all(material_ready))
+        && (!config.textured_surfaces || map_materials.textured_roads.iter().all(material_ready));
+    let ready = texture_ready
+        && !loaded_chunks.is_empty()
+        && loading_chunks.is_empty()
+        && vector_tasks.is_empty()
+        && pending_chunks.is_empty()
+        && (history.is_some() || !building_meshes.is_empty());
+    if ready {
+        options.settled += time.delta();
+    } else {
+        options.settled = Duration::ZERO;
+    }
+
+    if ready && options.settled >= options.settle_time {
+        eprintln!(
+            "Capturing OSM scene with {} building meshes",
+            building_meshes.iter().count()
+        );
+
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_screenshot);
+        options.requested = true;
+    } else if options.elapsed
+        >= if history.is_some() {
+            Duration::from_secs(300)
+        } else {
+            SCREENSHOT_TIMEOUT
+        }
+    {
+        eprintln!(
+            "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
+             {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}",
+            loaded_chunks.iter().count(),
+            loading_chunks.iter().count(),
+            pending_chunks.iter().count(),
+            vector_tasks.iter().count(),
+            building_meshes.iter().count(),
+            texture_ready,
+        );
+        options.failed.store(true, Ordering::Relaxed);
+        app_exit.write(AppExit::error());
+    }
+}
+
+fn wait_for_capture(
+    time: &Time<Real>,
+    options: &mut ScreenshotOptions,
+    app_exit: &mut MessageWriter<AppExit>,
+) {
+    options.since_capture += time.delta();
+    if options.since_capture >= SCREENSHOT_TIMEOUT {
+        eprintln!("Timed out waiting for screenshot readback");
+        options.failed.store(true, Ordering::Relaxed);
+        app_exit.write(AppExit::error());
+    }
+}
+
+fn save_screenshot(
+    capture: On<ScreenshotCaptured>,
+    options: Res<ScreenshotOptions>,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    let result = capture
+        .image
+        .clone()
+        .try_into_dynamic()
+        .map_err(|error| error.to_string())
+        .and_then(|image| {
+            image
+                .to_rgb8()
+                .save(&options.output)
+                .map_err(|error| error.to_string())
+        });
+    match result {
+        Ok(()) => {
+            eprintln!("Screenshot saved to {}", options.output.display());
+            app_exit.write(AppExit::Success);
+        }
+        Err(error) => {
+            eprintln!("Could not save {}: {error}", options.output.display());
+            options.failed.store(true, Ordering::Relaxed);
+            app_exit.write(AppExit::error());
+        }
+    }
+}
+
+fn capture_screenshot_without_assets(
+    time: Res<Time<Real>>,
+    mut options: ResMut<ScreenshotOptions>,
+    mut commands: Commands,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    options.elapsed += time.delta();
+
+    if options.requested {
+        wait_for_capture(&time, &mut options, &mut app_exit);
+        return;
+    }
+
+    if options.elapsed >= options.settle_time {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_screenshot);
+        options.requested = true;
+    } else if options.elapsed >= SCREENSHOT_TIMEOUT {
+        eprintln!("Timed out waiting to capture the simple scene");
+        options.failed.store(true, Ordering::Relaxed);
+        app_exit.write(AppExit::error());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn london_city_view_has_level_horizon_one_third_from_top() {
+        let (_, offset, projection) = london_city_view();
+        let Projection::Perspective(perspective) = projection else {
+            panic!("London City view must use perspective projection");
+        };
+        let horizontal = offset.xz().length();
+        let horizon = 0.5 - offset.y / horizontal / (2.0 * (perspective.fov * 0.5).tan());
+        assert!((horizon - 1.0 / 3.0).abs() < 0.0001);
+        assert!(offset.x > 0.0 && offset.z > 0.0);
+    }
+}

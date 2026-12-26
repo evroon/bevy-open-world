@@ -1,0 +1,157 @@
+name: Update OSM screenshots
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * 1"
+  push:
+    branches:
+      - master
+      - automatic-engine
+    paths:
+      - .github/workflows/update-osm-screenshots.yml
+      - src/bin/osm_screenshot.rs
+      - crates/bevy-osm/src/assets/mvt.rs
+      - crates/bevy-osm/src/cache.rs
+      - crates/bevy-osm/src/chunk.rs
+      - crates/bevy-osm/src/config.rs
+      - crates/bevy-osm/src/lib.rs
+      - crates/bevy-osm/src/load_data.rs
+      - crates/bevy-osm/src/location.rs
+      - crates/bevy-osm/src/theme.rs
+      - crates/bevy-osm/src/lighting.rs
+      - crates/bevy-osm/src/material.rs
+      - crates/bevy-osm/src/texture.rs
+      - crates/bevy-osm/src/vector.rs
+      - crates/bevy-osm/src/water.rs
+      - crates/bevy-terrain/src/water.rs
+      - crates/bevy-terrain/src/lib.rs
+      - assets/shaders/water_material.wgsl
+      - assets/textures/water_normals.png
+      - crates/bevy-osm/src/building.rs
+      - assets/textures/streets-gl/**
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: osm-screenshot-update-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-osm-screenshots
+
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+
+      - name: Install Linux rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+
+      - name: Select Mesa lavapipe ICD
+        run: |
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          if [ -z "$icd_path" ]; then
+            echo "Mesa lavapipe Vulkan ICD was not found" >&2
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+
+      - name: Build screenshot renderer
+        run: cargo build --bin osm-screenshot
+
+      - name: Render OSM screenshots
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          for location in monaco amsterdam schiphol; do
+            output="$RUNNER_TEMP/osm-screenshots/$location.jpg"
+            xvfb-run -a target/debug/osm-screenshot \
+              --location "$location" \
+              --output "$output" \
+              --flat-elevation \
+              --settle-seconds 3
+            test -s "$output"
+          done
+          xvfb-run -a target/debug/osm-screenshot \
+            --location schiphol \
+            --output "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg" \
+            --flat-elevation \
+            --settle-seconds 3 \
+            --night
+          test -s "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg"
+          xvfb-run -a target/debug/osm-screenshot \
+            --location lax \
+            --output "$RUNNER_TEMP/osm-screenshots/lax-night.jpg" \
+            --flat-elevation \
+            --settle-seconds 3 \
+            --night
+          test -s "$RUNNER_TEMP/osm-screenshots/lax-night.jpg"
+          for location in manhattan london-city; do
+            output="$RUNNER_TEMP/osm-screenshots/$location.jpg"
+            xvfb-run -a target/debug/osm-screenshot \
+              --location "$location" \
+              --output "$output" \
+              --flat-elevation \
+              --settle-seconds 3
+            test -s "$output"
+          done
+
+      - name: Publish updated screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city}.jpg .github/screenshots/
+          git rm --ignore-unmatch -- .github/screenshots/monaco.png \
+            .github/screenshots/amsterdam.png \
+            .github/screenshots/schiphol.png \
+            .github/screenshots/schiphol-night.png
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city}.jpg
+          if git diff --cached --quiet; then
+            echo "OSM screenshots have not changed"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$GITHUB_REF" = "refs/heads/master" ]; then
+            branch="update-osm-screenshots-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git switch -c "$branch"
+          fi
+
+          git commit -m "Update OSM screenshots"
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            git push origin "HEAD:$GITHUB_REF"
+            exit 0
+          fi
+
+          git push origin "$branch"
+
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$GITHUB_REF_NAME" \
+            --head "$branch" \
+            --title "Update OSM screenshots" \
+            --body "Regenerate the OSM screenshots with the scheduled screenshot workflow."

@@ -490,6 +490,7 @@ dependencies = [
  "bevy_egui",
  "bevy_panorbit_camera",
  "geo-types",
+ "image",
  "instant",
  "lyon",
  "lyon_tessellation",
