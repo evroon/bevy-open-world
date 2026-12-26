@@ -133,7 +133,7 @@ fn draw_history(mut gizmos: Gizmos, tracks: Res<HistoricalTracks>, display: Res<
                 gizmos.line(
                     from,
                     to,
-                    Color::srgba(1.0, 0.7, 0.2, opacity * display.trail_opacity),
+                    Color::srgba(0.2, 0.8, 1.0, opacity * display.trail_opacity),
                 );
             }
         }
