@@ -11,6 +11,8 @@ on:
       - src/bin/osm_screenshot.rs
       - crates/bevy-adsb/**
       - crates/bevy-osm/src/lib.rs
+      - crates/bevy-osm/src/traffic.rs
+      - crates/bevy-osm/src/vector.rs
       - Cargo.toml
       - Cargo.lock
 

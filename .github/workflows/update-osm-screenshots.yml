@@ -24,6 +24,7 @@ on:
       - crates/bevy-osm/src/lighting.rs
       - crates/bevy-osm/src/material.rs
       - crates/bevy-osm/src/texture.rs
+      - crates/bevy-osm/src/traffic.rs
       - crates/bevy-osm/src/vector.rs
       - crates/bevy-osm/src/water.rs
       - crates/bevy-terrain/src/water.rs
