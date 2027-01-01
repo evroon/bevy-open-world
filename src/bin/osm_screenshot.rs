@@ -114,7 +114,7 @@ fn main() {
             origin: location.get_world_center(),
             units_per_degree: LAT_LON_TO_METERS_CONVERSION,
             current_time,
-            altitude_scale: 0.0,
+            altitude_scale: 1.0,
             trail_opacity: if location == Location::London {
                 0.0015
             } else {

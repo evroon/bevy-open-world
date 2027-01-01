@@ -137,7 +137,7 @@ fn setup_trails(
 fn position(point: &TrackPoint, display: &HistoryDisplay) -> Vec3 {
     Vec3::new(
         (point.longitude - display.origin.y) * display.units_per_degree.y,
-        (point.altitude_ft * 0.3048 * display.altitude_scale).max(100.0),
+        point.altitude_ft * 0.3048 * display.altitude_scale,
         -(point.latitude - display.origin.x) * display.units_per_degree.x,
     )
 }
@@ -287,5 +287,27 @@ mod tests {
         display.current_time = 20.0;
         display.bounds = Rect::from_center_size(Vec2::splat(1_000.0), Vec2::splat(1.0));
         assert!(trail_vertices(&tracks, &display).0.is_empty());
+    }
+
+    #[test]
+    fn positions_render_altitude_in_meters() {
+        let point = TrackPoint {
+            time: 0.0,
+            latitude: 0.0,
+            longitude: 0.0,
+            altitude_ft: 1000.0,
+            flags: 0,
+        };
+        let display = HistoryDisplay {
+            origin: Vec2::ZERO,
+            units_per_degree: Vec2::ONE,
+            current_time: 0.0,
+            altitude_scale: 1.0,
+            trail_opacity: 1.0,
+            trail_seconds: None,
+            bounds: Rect::default(),
+        };
+
+        assert_eq!(position(&point, &display).y, 304.8);
     }
 }

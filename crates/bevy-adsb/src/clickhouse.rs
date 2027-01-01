@@ -8,6 +8,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use ehttp::Request;
 use url::Url;
 
+use crate::EARTH_RADIUS;
 use crate::math::{Coordinate, Degrees};
 use crate::state::{Aircraft, AircraftState};
 
@@ -15,6 +16,11 @@ const CLICKHOUSE_URL: &str = "http://localhost:18123";
 const CLICKHOUSE_USER: &str = "default";
 const CLICKHOUSE_PASSWORD: &str = "not-secret"; // Use this only locally
 const CLICKHOUSE_DEBUG_RESPONSE_PATH: &str = "clickhouse/debug.csv";
+const EARTH_RADIUS_METERS: f32 = 6_371_000.0;
+
+fn altitude_feet_to_world_units(altitude_ft: f32) -> f32 {
+    altitude_ft * 0.3048 * EARTH_RADIUS / EARTH_RADIUS_METERS
+}
 
 #[derive(Resource, Clone, Default)]
 pub struct DataFetch {
@@ -49,7 +55,16 @@ pub async fn get_planes(
     existing_icaos: HashSet<String>,
 ) -> DataFetch {
     let start = Instant::now();
-    let keys = ["icao", "time", "lat", "lon", "t", "r", "track_degrees"];
+    let keys = [
+        "icao",
+        "time",
+        "lat",
+        "lon",
+        "t",
+        "r",
+        "track_degrees",
+        "altitude",
+    ];
 
     let request = Request::post(
         get_url(start_time, end_time).as_str(),
@@ -97,7 +112,7 @@ pub async fn get_planes(
                 longitude: Degrees(els[3].parse().unwrap()),
             },
             heading: Degrees(els[6].parse().unwrap()),
-            altitude: 0.0,
+            altitude: altitude_feet_to_world_units(els[7].parse().unwrap()),
             ground_speed: 0.0,
             timestamp: NaiveDateTime::parse_from_str(els[1], "\"%Y-%m-%d %H:%M:%S%.3f\"")
                 .unwrap_or_else(|err| panic!("Could not parse time `{}`, error: `{}`", els[1], err))
@@ -129,5 +144,18 @@ pub async fn get_planes(
         update,
         create,
         icaos,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_altitude_feet_to_globe_world_units() {
+        let altitude = altitude_feet_to_world_units(10_000.0);
+
+        assert!((altitude - 0.0095684).abs() < 0.000001);
+        assert!(altitude > 0.0);
     }
 }
