@@ -432,8 +432,10 @@ fn focus_traffic_camera(
     };
     let target = vehicle.translation();
     for mut camera in &mut cameras {
-        *camera = Transform::from_translation(target + Vec3::new(15.0, 20.0, 25.0))
-            .looking_at(target, Vec3::Y);
+        *camera = Transform::from_translation(
+            target + vehicle.rotation() * Vec3::new(15.0, 20.0, 25.0),
+        )
+        .looking_at(target, Vec3::Y);
     }
     *focused = Some(entity);
 }

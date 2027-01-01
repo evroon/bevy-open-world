@@ -47,7 +47,6 @@ pub fn traffic_line(tags: &[Tag], layer: &OMTLayer, points: &[Point]) -> Option<
         return None;
     }
     if matches!(tag(tags, "access"), Some("no"))
-        || matches!(tag(tags, "motor_vehicle"), Some("no"))
         || matches!(tag(tags, "brunnel"), Some("tunnel"))
         || matches!(tag(tags, "tunnel"), Some("yes" | "1" | "true"))
     {
@@ -67,6 +66,9 @@ pub fn traffic_line(tags: &[Tag], layer: &OMTLayer, points: &[Point]) -> Option<
         "ferry" => (TrafficKind::Ferry, 25.0),
         _ => return None,
     };
+    if kind == TrafficKind::Road && tag(tags, "motor_vehicle") == Some("no") {
+        return None;
+    }
     let direction = match tag(tags, "oneway") {
         Some("-1" | "reverse") => Direction::Reverse,
         Some("1" | "yes" | "true") => Direction::Forward,
@@ -333,21 +335,24 @@ fn spawn_vehicles(
         if present.contains(&id) || seed % 10_000 >= ((length / 150.0).min(1.0) * 10_000.0) as u32 {
             continue;
         }
-        let (width, height, length, color) = match id.0.kind {
-            TrafficKind::Rail => (3.0, 3.2, 20.0, 0),
-            TrafficKind::Ferry => (8.0, 4.0, 25.0, 0),
+        let (width, height, length, color, roof_color) = match id.0.kind {
+            TrafficKind::Rail => (3.0, 3.2, 20.0, 0, 2),
+            TrafficKind::Ferry => (8.0, 4.0, 25.0, 0, 3),
             TrafficKind::Road if edge.airport => match seed % 3 {
-                0 => (2.1, 1.8, 4.8, 5),
-                1 => (2.5, 2.8, 7.0, 0),
-                _ => (1.8, 1.2, 3.2, 0),
+                0 => (2.1, 1.8, 4.8, 5, 5),
+                1 => (2.5, 2.8, 7.0, 0, 0),
+                _ => (1.8, 1.2, 3.2, 0, 0),
             },
             TrafficKind::Road => match seed % 30 {
-                0 => (2.5, 3.0, 9.0, 4),      // fire engine
-                1 => (2.1, 2.4, 5.5, 0),      // ambulance
-                2 => (2.0, 1.5, 4.6, 3),      // police car
-                3..=5 => (2.5, 3.4, 10.0, 0), // truck
-                6..=7 => (2.5, 3.0, 11.0, 5), // bus
-                _ => (1.8, 1.2, 4.2, (seed as usize / 31) % assets.colors.len()),
+                0 => (2.5, 3.0, 9.0, 4, 0),      // fire engine
+                1 => (2.1, 2.4, 5.5, 0, 4),      // ambulance
+                2 => (2.0, 1.5, 4.6, 3, 0),      // police car
+                3..=5 => (2.5, 3.4, 10.0, 0, 0), // truck
+                6..=7 => (2.5, 3.0, 11.0, 5, 5), // bus
+                _ => {
+                    let color = (seed as usize / 31) % assets.colors.len();
+                    (1.8, 1.2, 4.2, color, color)
+                }
             },
         };
         let root = commands
@@ -368,7 +373,7 @@ fn spawn_vehicles(
         let roof = commands
             .spawn((
                 Mesh3d(assets.roof.clone()),
-                MeshMaterial3d(assets.colors[color].clone()),
+                MeshMaterial3d(assets.colors[roof_color].clone()),
                 Transform::from_xyz(0.0, height * 1.05, 0.0).with_scale(Vec3::new(
                     width * 0.8,
                     height * 0.5,
@@ -864,6 +869,9 @@ mod tests {
         assert!(parse(&[("class", "minor_construction")]).is_none());
         assert!(parse(&[("class", "minor"), ("tunnel", "yes")]).is_none());
         assert!(parse(&[("class", "minor"), ("access", "no")]).is_none());
+        assert!(parse(&[("class", "minor"), ("motor_vehicle", "no")]).is_none());
+        assert!(parse(&[("class", "ferry"), ("motor_vehicle", "no")]).is_some());
+        assert!(parse(&[("class", "rail"), ("motor_vehicle", "no")]).is_some());
     }
 
     #[test]
