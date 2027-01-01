@@ -116,9 +116,9 @@ fn main() {
             current_time,
             altitude_scale: 0.0,
             trail_opacity: if location == Location::London {
-                0.012
+                0.0015
             } else {
-                0.02
+                0.003
             },
             trail_seconds: None,
             bounds,
