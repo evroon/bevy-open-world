@@ -5,8 +5,8 @@ use crate::{
         build_building_mesh, build_facade_mesh, build_textured_roof_mesh, polygon_building,
     },
     cache::{
-        MAX_VECTOR_TILE_ZOOM, load_elevation_for_chunk, load_raster_tile_for_chunk,
-        load_vector_tile_for_chunk,
+        MAX_ELEVATION_TILE_ZOOM, MAX_VECTOR_TILE_ZOOM, load_elevation_for_chunk,
+        load_raster_tile_for_chunk, load_vector_tile_for_chunk,
     },
     chunk::Chunk,
     config::OSMConfig,
@@ -115,6 +115,7 @@ pub fn insert_chunks_from_quadtree(
             z: z as i8,
             x,
             y,
+            elevation_zoom: z.min(MAX_ELEVATION_TILE_ZOOM),
             elevation: load_elevation_for_chunk(zxy, &asset_server),
             raster: if config.vector_ground {
                 asset_server.load("osm/empty-tile.webp")
@@ -134,13 +135,33 @@ pub fn load_unloaded_chunks(
     map_materials: Res<MapMaterialHandle>,
     map_meshes: Res<MapMeshHandle>,
     water_material: Res<MapWaterMaterial>,
-    mut chunks_to_load: Query<(Entity, &Chunk), Without<ChunkLoaded>>,
+    mut chunks_to_load: Query<(Entity, &mut Chunk), Without<ChunkLoaded>>,
     asset_server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mvt_assets: Res<Assets<MVTAsset>>,
     config: Res<OSMConfig>,
 ) {
-    chunks_to_load.iter_mut().for_each(|(entity, chunk)| {
+    chunks_to_load.iter_mut().for_each(|(entity, mut chunk)| {
+        if let Some(bevy::asset::LoadState::Failed(error)) =
+            asset_server.get_load_state(chunk.elevation.id())
+            && matches!(
+                error.as_ref(),
+                bevy::asset::AssetLoadError::AssetReaderError(
+                    bevy::asset::io::AssetReaderError::NotFound(_)
+                )
+            )
+            && chunk.elevation_zoom > 0
+        {
+            chunk.elevation_zoom -= 1;
+            let shift = chunk.z as u8 - chunk.elevation_zoom;
+            let parent = (chunk.elevation_zoom, chunk.x >> shift, chunk.y >> shift);
+            warn!(
+                "Elevation for chunk {}/{}/{} was not found; loading parent {}/{}/{}",
+                chunk.z, chunk.x, chunk.y, parent.0, parent.1, parent.2
+            );
+            chunk.elevation = load_elevation_for_chunk(parent, &asset_server);
+            return;
+        }
         if asset_server.is_loaded(chunk.elevation.id())
             && asset_server.is_loaded(chunk.raster.id())
             && asset_server.is_loaded(chunk.vector.id())
@@ -690,6 +711,7 @@ pub fn handle_vector_tasks(
                     x: 3,
                     y: 2,
                     z: 15,
+                    elevation_zoom: 12,
                     elevation: Handle::default(),
                     raster: Handle::default(),
                     vector: Handle::default(),
@@ -711,6 +733,31 @@ pub fn handle_vector_tasks(
 #[cfg(test)]
 mod material_tests {
     use super::*;
+
+    #[test]
+    fn building_tint_is_stable_and_skips_explicit_colour() {
+        let tinted = |seed, tags: &[Tag]| {
+            let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default());
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0]]);
+            apply_building_tint(&mut mesh, tags, seed);
+            match mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
+                VertexAttributeValues::Float32x4(colors) => colors[0],
+                _ => panic!("expected building tint"),
+            }
+        };
+        assert_eq!(tinted(0, &[]), tinted(0, &[]));
+        assert_ne!(tinted(0, &[]), tinted(20, &[]));
+        assert_eq!(
+            tinted(
+                0,
+                &[Tag {
+                    key: "building:colour".into(),
+                    val: "red".into(),
+                }]
+            ),
+            [1.0; 4]
+        );
+    }
 
     #[test]
     fn building_meshes_keep_their_surface_materials() {

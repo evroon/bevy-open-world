@@ -204,6 +204,7 @@ mod tests {
                     x,
                     y,
                     z: 15,
+                    elevation_zoom: 12,
                     elevation: Handle::default(),
                     raster: Handle::default(),
                     vector: Handle::default(),

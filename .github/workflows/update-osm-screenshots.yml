@@ -15,6 +15,8 @@ on:
       - crates/bevy-osm/src/cache.rs
       - crates/bevy-osm/src/chunk.rs
       - crates/bevy-osm/src/config.rs
+      - crates/bevy-osm/src/elevation.rs
+      - crates/bevy-osm/src/ground.rs
       - crates/bevy-osm/src/lib.rs
       - crates/bevy-osm/src/load_data.rs
       - crates/bevy-osm/src/location.rs
@@ -25,6 +27,7 @@ on:
       - crates/bevy-osm/src/vector.rs
       - crates/bevy-osm/src/water.rs
       - crates/bevy-terrain/src/water.rs
+      - crates/bevy-terrain/src/camera.rs
       - crates/bevy-terrain/src/lib.rs
       - assets/shaders/water_material.wgsl
       - assets/textures/water_normals.png
@@ -119,6 +122,14 @@ jobs:
             --settle-seconds 3 \
             --night
           test -s "$RUNNER_TEMP/osm-screenshots/europe-night.jpg"
+
+      - name: Upload rendered screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osm-screenshots
+          path: ${{ runner.temp }}/osm-screenshots/*.jpg
+          if-no-files-found: ignore
 
       - name: Publish updated screenshots
         env:

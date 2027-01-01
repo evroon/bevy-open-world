@@ -9,7 +9,7 @@ use bevy::math::ops::{atan, powf, sinh};
 use bevy::prelude::*;
 use bevy_terrain::quadtree::QuadTreeNode;
 
-use crate::{assets::mvt::MVTAsset, location::Location};
+use crate::{assets::mvt::MVTAsset, cache::MAX_ELEVATION_TILE_ZOOM, location::Location};
 
 // Assume at equator (110 km = 1 degree of longitude)
 pub const LAT_LON_TO_METERS_CONVERSION: Vec2 = Vec2::splat(1.1e5);
@@ -23,6 +23,7 @@ pub struct Chunk {
     pub x: i32,
     pub y: i32,
     pub z: i8,
+    pub elevation_zoom: u8,
     pub elevation: Handle<Image>,
     pub raster: Handle<Image>,
     pub vector: Handle<MVTAsset>,
@@ -51,6 +52,7 @@ impl Chunk {
             x: self.x / 2,
             y: self.y / 2,
             z: self.z - 1,
+            elevation_zoom: ((self.z - 1) as u8).min(MAX_ELEVATION_TILE_ZOOM),
             elevation: Handle::default(),
             raster: Handle::default(),
             vector: Handle::default(),
@@ -118,6 +120,7 @@ pub fn get_chunk_for_coord(lat_deg: f64, lon_deg: f64, zoom: i8) -> Chunk {
         x: x_tile,
         y: y_tile,
         z: zoom,
+        elevation_zoom: (zoom as u8).min(MAX_ELEVATION_TILE_ZOOM),
         elevation: Handle::default(),
         raster: Handle::default(),
         vector: Handle::default(),
@@ -173,6 +176,7 @@ mod tests {
                 x: 140178,
                 y: 97411,
                 z: 18,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),
@@ -236,6 +240,7 @@ mod tests {
                 x: 70089,
                 y: 48705,
                 z: 17,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),
@@ -257,6 +262,7 @@ mod tests {
                 x: 4380,
                 y: 3044,
                 z: 13,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),

@@ -13,7 +13,6 @@ use bevy_terrain::{
 };
 
 use crate::{
-    cache::MAX_ELEVATION_TILE_ZOOM,
     chunk::Chunk,
     config::{OSMConfig, RasterTileSource},
 };
@@ -39,7 +38,7 @@ pub fn get_elevation_local_for_chunk(image: &Image, local_coords: IVec2, chunk: 
 }
 
 fn chunk_elevation_pixel(local_coords: IVec2, chunk: &Chunk) -> IVec2 {
-    let overzoom = (chunk.z as u8).saturating_sub(MAX_ELEVATION_TILE_ZOOM);
+    let overzoom = (chunk.z as u8).saturating_sub(chunk.elevation_zoom);
     let factor = 1_i32 << overzoom;
     let subtile = IVec2::new(chunk.x.rem_euclid(factor), chunk.y.rem_euclid(factor));
     local_elevation_pixel(local_coords, factor, subtile)
@@ -150,6 +149,7 @@ mod tests {
             x: 4_263,
             y: 2_991,
             z: 13,
+            elevation_zoom: 12,
             elevation: Handle::default(),
             raster: Handle::default(),
             vector: Handle::default(),
@@ -166,6 +166,27 @@ mod tests {
         assert_eq!(
             crate::cache::mapterhorn_tile_for_chunk((chunk.z as u8, chunk.x, chunk.y)),
             (12, 2_131, 1_495)
+        );
+    }
+
+    #[test]
+    fn missing_tile_parent_samples_the_correct_quadrant() {
+        let chunk = Chunk {
+            x: 6,
+            y: 5,
+            z: 4,
+            elevation_zoom: 3,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::ZERO, &chunk),
+            IVec2::new(0, 256)
+        );
+        assert_eq!(
+            chunk_elevation_pixel(IVec2::splat(63), &chunk),
+            IVec2::new(252, 508)
         );
     }
 }

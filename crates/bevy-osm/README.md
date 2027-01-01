@@ -3,6 +3,7 @@
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), supplied by
 [OpenFreeMap](https://openfreemap.org/). Elevation data is provided by
 [Mapterhorn](https://mapterhorn.com/).
+When an elevation tile is unavailable, the next available parent tile supplies coarser terrain.
 
 ## Monaco
 
@@ -31,6 +32,18 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 # Manhattan
 
 ![Generated Manhattan scene](../../.github/screenshots/manhattan.jpg)
+
+# Rio de Janeiro
+
+![Generated Rio de Janeiro scene including Santos Dumont Airport](../../.github/screenshots/rio.jpg)
+
+# Florence
+
+![Generated Florence scene](../../.github/screenshots/florence.jpg)
+
+# Europe at night
+
+![Generated Europe night scene with schematic settlement lights](../../.github/screenshots/europe-night.jpg)
 
 # London ADS-B 
 
