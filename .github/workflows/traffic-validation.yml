@@ -129,11 +129,19 @@ jobs:
             -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/smoke.mp4"
           ffprobe -v error -show_entries stream=width,height,r_frame_rate,nb_frames \
             -of default=noprint_wrappers=1 "$RUNNER_TEMP/smoke.mp4"
+          ffmpeg -v error -i "$RUNNER_TEMP/smoke.mp4" \
+            -vf "select='eq(n,0)+eq(n,15)+eq(n,29)'" -fps_mode vfr "$RUNNER_TEMP/smoke-preview-%02d.png"
       - uses: actions/upload-artifact@v4
         if: always() && github.ref_name == 'traffic-validation-work'
         with:
           name: video-smoke
           path: ${{ runner.temp }}/smoke.mp4
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'traffic-validation-work'
+        with:
+          name: video-smoke-previews
+          path: ${{ runner.temp }}/smoke-preview-*.png
           if-no-files-found: warn
 
   golden:
@@ -163,7 +171,7 @@ jobs:
       - name: Run golden test
         id: golden
         continue-on-error: true
-        run: cargo test -p bevy-osm --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
+        run: cargo test -p bevy-osm --lib traffic::tests -- --nocapture
       - uses: actions/cache/save@v6
         if: always() && steps.golden.outcome != 'skipped'
         with:

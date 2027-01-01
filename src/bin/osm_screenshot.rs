@@ -6,7 +6,6 @@ use std::{env, path::PathBuf, process, sync::Arc};
 
 use bevy::{
     DefaultPlugins,
-    anti_alias::fxaa::Fxaa,
     asset::{AssetMetaCheck, LoadState},
     camera::{Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
@@ -695,7 +694,6 @@ fn spawn_camera(
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
         Msaa::Off,
-        Fxaa::default(),
         AtmosphereSettings::default(),
         AtmosphereEnvironmentMapLight::default(),
         ScreenSpaceReflections {

@@ -96,9 +96,18 @@ jobs:
           grep -qx 'r_frame_rate=30/1' "$RUNNER_TEMP/video-info"
           grep -qx 'nb_frames=900' "$RUNNER_TEMP/video-info"
           ffmpeg -v error -i "$RUNNER_TEMP/video.mp4" -f null -
+          ffmpeg -v error -i "$RUNNER_TEMP/video.mp4" \
+            -vf "select='eq(n,0)+eq(n,300)+eq(n,600)+eq(n,899)'" \
+            -fps_mode vfr "$RUNNER_TEMP/preview-%02d.jpg"
       - uses: actions/upload-artifact@v4
         with:
           name: video-${{ inputs.name }}
           path: ${{ runner.temp }}/video.mp4
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-preview-${{ inputs.name }}
+          path: ${{ runner.temp }}/preview-*.jpg
           retention-days: 7
           if-no-files-found: error
