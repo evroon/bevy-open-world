@@ -9,6 +9,6 @@ dependencies = [
     "numpy>=2.4.0",
     "pandas>=2.3.3",
     "plotly>=6.5.0",
-    "requests>=2.32.5",
+    "requests>=2.33.0",
     "ruff>=0.14.10",
 ]
