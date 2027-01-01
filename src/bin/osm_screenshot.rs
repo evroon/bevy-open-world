@@ -740,6 +740,9 @@ fn capture_screenshot(
     asset_server: Res<AssetServer>,
     history: Option<Res<HistoryDisplay>>,
     closeup: Res<TrafficCloseup>,
+    traffic_cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    traffic: Query<(&GlobalTransform, &Children), With<bevy_osm::traffic::TrafficVehicle>>,
+    traffic_parts: Query<(&GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility)>,
 ) {
     options.elapsed += time.delta();
 
@@ -811,6 +814,25 @@ fn capture_screenshot(
     }
 
     if ready && options.settled >= options.settle_time {
+        if closeup.far
+            && let Some((camera, camera_transform)) = traffic_cameras.iter().next()
+            && let Some((transform, children)) = traffic.iter().min_by(|(a, _), (b, _)| {
+                let center = camera.logical_viewport_size().unwrap_or_default() * 0.5;
+                let screen_distance = |transform: &GlobalTransform| {
+                    camera
+                        .world_to_viewport(camera_transform, transform.translation())
+                        .map_or(f32::INFINITY, |point| point.distance_squared(center))
+                };
+                screen_distance(a).total_cmp(&screen_distance(b))
+            })
+        {
+            eprintln!("Focused traffic camera: {camera_transform:?}, vehicle: {transform:?}, viewport: {:?}", camera.world_to_viewport(camera_transform, transform.translation()));
+            for child in children.iter() {
+                if let Ok(part) = traffic_parts.get(child) {
+                    eprintln!("Traffic part: {part:?}");
+                }
+            }
+        }
         eprintln!(
             "Capturing OSM scene with {} building meshes",
             building_meshes.iter().count()
