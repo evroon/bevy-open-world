@@ -205,7 +205,7 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
             }
             Geometry::Polygon(polygon) => {
                 let poly: Vec<Point2D<f32, UnknownUnit>> =
-                    polygon.exterior().iter().map(transform_coord).collect();
+                    polygon.exterior().0.iter().map(transform_coord).collect();
                 if !poly.is_empty() {
                     tile.instructions.push((tags, layer_name.clone(), poly));
                 }

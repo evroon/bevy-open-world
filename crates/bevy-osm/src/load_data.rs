@@ -502,7 +502,7 @@ pub fn load_chunk(
 
             if let Some(image) = ground_image {
                 let image = world.resource_mut::<Assets<Image>>().add(image);
-                if let Some(material) = world
+                if let Some(mut material) = world
                     .resource_mut::<Assets<StandardMaterial>>()
                     .get_mut(&terrain_material)
                 {
