@@ -524,9 +524,19 @@ fn spawn_vehicles(
                 1 => (2.1, 2.4, 5.5, 0, 4),      // ambulance
                 2 => (2.0, 1.5, 4.6, 3, 0),      // police car
                 3..=5 => (2.5, 3.4, 10.0, 0, 0), // truck
-                6..=7 => (2.5, 3.0, 11.0, 5, 5), // bus
+                6..=7 => {
+                    let color = [0, 3, 5][(seed as usize / 30) % 3];
+                    (2.5, 3.0, 11.0, color, color)
+                }
                 _ => {
-                    let color = (seed as usize / 31) % assets.colors.len();
+                    let color = match (seed / 31) % 100 {
+                        0..=31 => 0,
+                        32..=52 => 1,
+                        53..=75 => 2,
+                        76..=86 => 3,
+                        87..=97 => 4,
+                        _ => 5,
+                    };
                     (1.8, 1.2, 4.2, color, color)
                 }
             },
