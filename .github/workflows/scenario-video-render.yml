@@ -35,8 +35,11 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-osm-screenshots
+            target/release/
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-video-release-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-video-release-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-
+            ubuntu-24.04-${{ runner.arch }}-cargo-video-release-v1-
       - name: Restore public map assets
         uses: actions/cache@v6
         with:
@@ -64,7 +67,7 @@ jobs:
           icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
           test -n "$icd_path"
           echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
-      - run: cargo build --bin osm-screenshot
+      - run: cargo build --release --bin osm-screenshot
       - name: Render frames
         env:
           WGPU_BACKEND: vulkan
@@ -82,7 +85,7 @@ jobs:
             gzip -dc "$RUNNER_TEMP/tracks/$LOCATION.csv.gz" > "$RUNNER_TEMP/tracks.csv"
             args+=(--adsb-csv "$RUNNER_TEMP/tracks.csv")
           fi
-          xvfb-run -a target/debug/osm-screenshot "${args[@]}"
+          xvfb-run -a target/release/osm-screenshot "${args[@]}"
           test "$(find "$RUNNER_TEMP/frames" -name 'frame-*.png' | wc -l)" -eq 900
       - name: Encode and verify video
         run: |
