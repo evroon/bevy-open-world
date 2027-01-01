@@ -23,6 +23,7 @@ use bevy::{
             screenshot::{Screenshot, ScreenshotCaptured},
         },
     },
+    time::TimeUpdateStrategy,
 };
 use bevy_adsb::history::{HistoricalTracks, HistoryDisplay, HistoryPlugin};
 use bevy_egui::EguiPlugin;
@@ -36,6 +37,8 @@ use bevy_osm::{
     traffic::TrafficLighting,
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
+
+mod video;
 
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -55,6 +58,8 @@ struct Options {
     traffic_closeup: bool,
     traffic_far: bool,
     traffic_showcase: bool,
+    video_frames: Option<PathBuf>,
+    video_seconds: u32,
 }
 
 #[derive(Resource)]
@@ -98,9 +103,14 @@ fn main() {
         traffic_closeup,
         traffic_far,
         traffic_showcase,
+        video_frames,
+        video_seconds,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
+    if let Some(directory) = video_frames {
+        app.insert_resource(video::VideoCapture::new(directory, video_seconds));
+    }
     app.insert_resource(NightMode(night));
     app.insert_resource(TrafficCloseup {
         enabled: traffic_closeup,
@@ -209,8 +219,14 @@ fn main() {
             })
             .add_plugins((OSMPlugin, EguiPlugin::default()));
             app.add_systems(Startup, spawn_camera)
-                .add_systems(Update, focus_traffic_camera)
-                .add_systems(Last, capture_screenshot);
+                .add_systems(
+                    Update,
+                    (focus_traffic_camera, video::pan_camera.after(focus_traffic_camera)),
+                )
+                .add_systems(
+                    Last,
+                    (capture_screenshot, video::capture_frame.after(capture_screenshot)),
+                );
         }
         Scene::Simple => {
             app.add_systems(Startup, (setup_simple_scene, spawn_simple_camera))
@@ -238,6 +254,9 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     let mut traffic_closeup = false;
     let mut traffic_far = false;
     let mut traffic_showcase = false;
+    let mut video_frames = None;
+    let mut video_seconds = 30;
+    let mut video_seconds_given = false;
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
@@ -247,7 +266,8 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe|gibraltar] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
-                     [--adsb-csv PATH] [--traffic-closeup|--traffic-closeup-far|--traffic-showcase]"
+                     [--adsb-csv PATH] [--traffic-closeup|--traffic-closeup-far|--traffic-showcase] \
+                     [--video-frames EMPTY_DIRECTORY] [--video-seconds 1..30]"
                 );
                 process::exit(0);
             }
@@ -294,6 +314,24 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                         .ok_or_else(|| "--adsb-csv requires a path".to_owned())?,
                 ));
             }
+            "--video-frames" => {
+                video_frames = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--video-frames requires a directory".to_owned())?,
+                ));
+            }
+            "--video-seconds" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--video-seconds requires a number".to_owned())?;
+                video_seconds = value
+                    .parse()
+                    .map_err(|_| format!("Invalid video duration: {value}"))?;
+                if !(1..=30).contains(&video_seconds) {
+                    return Err("--video-seconds must be between 1 and 30".into());
+                }
+                video_seconds_given = true;
+            }
             _ => return Err(format!("Unknown argument: {arg}")),
         }
     }
@@ -329,6 +367,12 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     if adsb_csv.is_some() && !matches!(scene, Scene::Osm) {
         return Err("--adsb-csv requires an osm scene".into());
     }
+    if video_frames.is_some() && !matches!(scene, Scene::Osm) {
+        return Err("--video-frames requires an osm scene".into());
+    }
+    if video_seconds_given && video_frames.is_none() {
+        return Err("--video-seconds requires --video-frames".into());
+    }
     let output = output.unwrap_or_else(|| match scene {
         Scene::Osm => {
             let suffix = if night { "-night" } else { "" };
@@ -348,6 +392,17 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Could not create output directory: {error}"))?;
     }
+    if let Some(directory) = &video_frames {
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("Could not create video frame directory: {error}"))?;
+        if std::fs::read_dir(directory)
+            .map_err(|error| format!("Could not read video frame directory: {error}"))?
+            .next()
+            .is_some()
+        {
+            return Err("Video frame directory must be empty".into());
+        }
+    }
 
     Ok(Options {
         scene,
@@ -359,6 +414,8 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
         traffic_closeup,
         traffic_far,
         traffic_showcase,
+        video_frames,
+        video_seconds,
     })
 }
 
@@ -441,8 +498,9 @@ fn focus_traffic_camera(
     vehicles: Query<(Entity, &GlobalTransform), With<bevy_osm::traffic::TrafficVehicle>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
     mut time: ResMut<Time<Virtual>>,
+    video: Option<Res<video::VideoCapture>>,
 ) {
-    if !closeup.enabled {
+    if !closeup.enabled || video.is_some_and(|video| video.started()) {
         return;
     }
     let Some((entity, vehicle)) = focused
@@ -742,12 +800,16 @@ fn capture_screenshot(
     traffic_info: (
         Res<TrafficCloseup>,
         Query<(), With<bevy_osm::traffic::TrafficVehicle>>,
+        Option<Res<video::VideoCapture>>,
     ),
 ) {
-    let (closeup, traffic) = traffic_info;
+    let (closeup, traffic, video) = traffic_info;
     options.elapsed += time.delta();
 
     if options.requested {
+        if video.is_some_and(|video| video.started()) {
+            return;
+        }
         wait_for_capture(&time, &mut options, &mut app_exit);
         return;
     }
@@ -862,6 +924,10 @@ fn save_screenshot(
     capture: On<ScreenshotCaptured>,
     options: Res<ScreenshotOptions>,
     mut app_exit: MessageWriter<AppExit>,
+    mut video: Option<ResMut<video::VideoCapture>>,
+    mut time: ResMut<Time<Virtual>>,
+    mut strategy: ResMut<TimeUpdateStrategy>,
+    mut history: Option<ResMut<HistoryDisplay>>,
 ) {
     let result = capture
         .image
@@ -877,7 +943,11 @@ fn save_screenshot(
     match result {
         Ok(()) => {
             eprintln!("Screenshot saved to {}", options.output.display());
-            app_exit.write(AppExit::Success);
+            if let Some(video) = video.as_deref_mut() {
+                video.start(&mut time, &mut strategy, history.as_deref_mut());
+            } else {
+                app_exit.write(AppExit::Success);
+            }
         }
         Err(error) => {
             eprintln!("Could not save {}: {error}", options.output.display());

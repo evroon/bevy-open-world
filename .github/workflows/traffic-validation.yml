@@ -7,7 +7,9 @@ on:
       - .github/workflows/traffic-validation.yml
       - crates/bevy-osm/src/traffic.rs
       - src/bin/osm_screenshot.rs
+      - src/bin/osm_screenshot/**
       - examples/osm.rs
+      - examples/adsb.rs
       - crates/bevy-osm/tests/scene.golden
 
 permissions:
@@ -32,7 +34,6 @@ jobs:
           path: format.patch
 
   visual:
-    if: github.ref_name == 'automatic-engine'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -69,11 +70,31 @@ jobs:
           cargo build --bin osm-screenshot
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
             --settle-seconds 3 --output "$RUNNER_TEMP/gibraltar.png"
+      - name: Smoke-test deterministic video capture
+        if: github.ref_name == 'traffic-validation-work'
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          xvfb-run -a target/debug/osm-screenshot --location gibraltar \
+            --settle-seconds 3 --output "$RUNNER_TEMP/video-still.png" \
+            --video-frames "$RUNNER_TEMP/frames" --video-seconds 1
+          test "$(find "$RUNNER_TEMP/frames" -name 'frame-*.png' | wc -l)" -eq 30
+          ffmpeg -v error -framerate 30 -i "$RUNNER_TEMP/frames/frame-%04d.png" \
+            -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/smoke.mp4"
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,nb_frames \
+            -of default=noprint_wrappers=1 "$RUNNER_TEMP/smoke.mp4"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: traffic-gibraltar
           path: ${{ runner.temp }}/gibraltar.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'traffic-validation-work'
+        with:
+          name: video-smoke
+          path: ${{ runner.temp }}/smoke.mp4
           if-no-files-found: warn
 
   golden:

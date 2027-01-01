@@ -319,6 +319,16 @@ fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
         .position(|(limit, _)| distance_squared <= limit * limit)
 }
 
+fn closest_point_on_edge(edge: &Edge, position: Vec3) -> Vec3 {
+    let direction = edge.end - edge.start;
+    let length_squared = direction.length_squared();
+    if length_squared == 0.0 {
+        return edge.start;
+    }
+    let progress = ((position - edge.start).dot(direction) / length_squared).clamp(0.0, 1.0);
+    edge.start + direction * progress
+}
+
 fn vehicle_candidates(
     graph: &TrafficGraph,
     camera_position: Vec3,
@@ -329,7 +339,9 @@ fn vehicle_candidates(
     let mut ids: Vec<_> = graph
         .edges
         .iter()
-        .filter(|(_, edge)| traffic_band(camera_position, (edge.start + edge.end) * 0.5).is_some())
+        .filter(|(_, edge)| {
+            traffic_band(camera_position, closest_point_on_edge(edge, camera_position)).is_some()
+        })
         .map(|(id, _)| *id)
         .collect();
     ids.sort_unstable_by_key(|id| {
@@ -436,7 +448,7 @@ fn spawn_vehicles(
             break;
         }
         let edge = graph.edges[&id];
-        let seed = edge_seed(id);
+        let seed = edge_seed(id).wrapping_add(progress.to_bits().wrapping_mul(0x9e37_79b1));
         let (width, height, length, color, roof_color) = match id.0.kind {
             TrafficKind::Rail => (3.0, 3.2, 20.0, 0, 2),
             TrafficKind::Ferry => (8.0, 4.0, 25.0, 0, 3),
@@ -977,7 +989,10 @@ mod tests {
             .map(|data| crate::vector::parse_pbf(data.to_vec()).expect("fixture must parse"))
             .max_by_key(|tile| tile.traffic_lines.len())
             .expect("fixture set must not be empty");
-        assert!(!tile.traffic_lines.is_empty(), "fixture must contain traffic routes");
+        assert!(
+            !tile.traffic_lines.is_empty(),
+            "fixture must contain traffic routes"
+        );
         let heightmap = Image::new_fill(
             Extent3d {
                 width: 512,
@@ -1027,13 +1042,25 @@ mod tests {
             &tile.traffic_lines,
             &tile.ground,
         );
-        let traffic_tile = TrafficTile { z: 14, x: 0, y: 0, edges };
+        let traffic_tile = TrafficTile {
+            z: 14,
+            x: 0,
+            y: 0,
+            edges,
+        };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&traffic_tile));
         assert!(!graph.edges.is_empty(), "fixture must generate route edges");
-        let mut edge_summary: Vec<_> = graph.edges.values().map(|edge| {
-            format!("{:?}:{}:{}:{}:{}:{:.2}", edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed)
-        }).collect();
+        let mut edge_summary: Vec<_> = graph
+            .edges
+            .values()
+            .map(|edge| {
+                format!(
+                    "{:?}:{}:{}:{}:{}:{:.2}",
+                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed
+                )
+            })
+            .collect();
         edge_summary.sort();
         let edge_count = edge_summary.len();
         edge_summary.truncate(12);
@@ -1052,18 +1079,33 @@ mod tests {
         app.update();
         let world = app.world_mut();
         let mut query = world.query::<(&Vehicle, &Transform)>();
-        let mut vehicles: Vec<_> = query.iter(world).map(|(vehicle, transform)| {
-            format!("{:?}:{:.1}:{:.1}:{:.1}", vehicle.edge.0.kind, transform.translation.x, transform.translation.y, transform.translation.z)
-        }).collect();
+        let mut vehicles: Vec<_> = query
+            .iter(world)
+            .map(|(vehicle, transform)| {
+                format!(
+                    "{:?}:{:.1}:{:.1}:{:.1}",
+                    vehicle.edge.0.kind,
+                    transform.translation.x,
+                    transform.translation.y,
+                    transform.translation.z
+                )
+            })
+            .collect();
         assert!(!vehicles.is_empty(), "fixture must spawn vehicles");
         vehicles.sort();
         let vehicle_count = vehicles.len();
         vehicles.truncate(12);
         let actual = format!(
             "traffic_lines={}\nroad_meshes={road_meshes}\nroad_vertices={road_vertices}\nedges={edge_count}\nvehicles={vehicle_count}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
-            tile.traffic_lines.len(), edge_summary.join("\n"), vehicles.join("\n")
+            tile.traffic_lines.len(),
+            edge_summary.join("\n"),
+            vehicles.join("\n")
         );
-        assert_eq!(actual, include_str!("../tests/scene.golden"), "OSM scene golden mismatch");
+        assert_eq!(
+            actual,
+            include_str!("../tests/scene.golden"),
+            "OSM scene golden mismatch"
+        );
     }
 
     #[test]
@@ -1134,6 +1176,35 @@ mod tests {
             remaining
                 .iter()
                 .all(|(_, progress)| *progress != candidates[1].1)
+        );
+    }
+
+    #[test]
+    fn long_edge_intersecting_range_is_not_excluded_by_its_midpoint() {
+        let start = Vec3::X * 14_000.0;
+        let end = Vec3::X * 30_000.0;
+        let id = EdgeId(
+            Node::new(start, 0, TrafficKind::Road),
+            Node::new(end, 0, TrafficKind::Road),
+        );
+        let mut graph = TrafficGraph::default();
+        graph.edges.insert(
+            id,
+            Edge {
+                id,
+                start,
+                end,
+                speed: 10.0,
+                airport: false,
+            },
+        );
+        let candidates =
+            vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        assert!(candidates.iter().any(|(candidate, _)| *candidate == id));
+        assert!(
+            candidates
+                .iter()
+                .all(|(_, progress)| start.lerp(end, *progress).length() <= TRAFFIC_RANGE)
         );
     }
 

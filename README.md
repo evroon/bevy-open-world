@@ -32,6 +32,8 @@ geometry is hidden at night, while emissive front and rear lights use distance-d
 Traffic is shown within 15 km of the camera wherever mapped routes are loaded. Distant daytime
 vehicles use small colored markers; distant nighttime vehicles use single lights. The simulation
 distributes a bounded number of vehicles across distance bands.
+The 15 km limit is measured in three dimensions, so surface traffic is outside the range of the
+high-altitude Europe overview until the camera moves closer to the ground.
 Use `--traffic-showcase` for a closer view with buildings visible:
 
 ![Street-scale daytime traffic in Monaco](.github/screenshots/traffic-day.jpg)
@@ -44,6 +46,9 @@ It uses OSM land-cover, land-use, and airport polygons to color the terrain by d
 **Vector ground** in the OSM controls to use the selected raster tile source instead.
 The supplied 3D cameras use screen-space water reflections with the atmosphere as an environment
 fallback; screen-space reflections cannot show off-screen objects.
+The OSM cameras retain deferred rendering and screen-space reflections, which are incompatible with
+MSAA; the interactive open-world camera uses temporal anti-aliasing instead. The forward-rendered
+ADS-B globe camera requests 4x MSAA.
 The Europe night view uses OSM city and town locations as schematic light markers, not measured
 nighttime light emissions.
 On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set `WGPU_BACKEND=vulkan`
@@ -73,6 +78,9 @@ matching aircraft, not just points within the radius. The download can exceed 3 
 The `--adsb-csv` option works with any named OSM location; supply a CSV filtered for the area of
 the selected view.
 The screenshots use HDR trail colors with bloom to emphasize overlapping tracks.
+The screenshot workflows cache public map assets, and the ADS-B workflow also caches its filtered
+historical tracks. Cache misses fetch the data again; the caches are not required by the offline
+screenshot regression.
 
 This repo contains various crates for open world rendering in Bevy.
 

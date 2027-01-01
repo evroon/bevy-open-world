@@ -61,6 +61,7 @@ fn setup(mut commands: Commands) {
         Hdr,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
+        Msaa::Sample4,
         PanOrbitCamera {
             zoom_lower_limit: EARTH_RADIUS * 1.1,
             zoom_sensitivity: 0.2,
