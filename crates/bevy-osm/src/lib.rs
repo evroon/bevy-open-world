@@ -4,6 +4,7 @@ pub mod cache;
 pub mod chunk;
 pub mod config;
 pub mod elevation;
+mod ground;
 mod lighting;
 pub mod load_data;
 pub mod location;

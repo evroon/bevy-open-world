@@ -50,7 +50,7 @@ pub(crate) fn prepare_map_textures(
     }
 }
 
-fn generate_mipmaps(image: &mut Image) -> bool {
+pub(crate) fn generate_mipmaps(image: &mut Image) -> bool {
     let format = image.texture_descriptor.format;
     let bytes_per_channel = match format {
         TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => 1,

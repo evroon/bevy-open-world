@@ -99,7 +99,7 @@ pub fn spawn_elevation_meshes(
     entity: Entity,
     chunk: Chunk,
     config: &Res<OSMConfig>,
-) {
+) -> Handle<StandardMaterial> {
     let heights = iterate_mesh_vertices(IVec2::splat(TILE_VERTEX_COUNT), Rect::EMPTY)
         .map(|(x_local, y_local, ..)| {
             (
@@ -109,24 +109,27 @@ pub fn spawn_elevation_meshes(
         })
         .collect::<HeightMap>();
 
-    let material = match config.as_ref().raster_tile_source {
-        RasterTileSource::Debug => debug_material(materials, &chunk),
-        _ => MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(chunk.raster),
+    let material = if !config.vector_ground && config.raster_tile_source == RasterTileSource::Debug
+    {
+        debug_material(materials, &chunk)
+    } else {
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: (!config.vector_ground).then_some(chunk.raster),
             uv_transform: Affine2::from_angle_translation(PI * 0.5, Vec2::new(1.0, 0.0)),
             perceptual_roughness: 0.8,
             ..Default::default()
-        })),
+        }))
     };
 
     let mesh = commands
         .spawn((
             Mesh3d(meshes.add(build_mesh_data(heights, IVec2::splat(TILE_VERTEX_COUNT)))),
-            material,
+            material.clone(),
         ))
         .id();
     commands.entity(entity).insert(ChunkLoaded);
     commands.entity(entity).add_child(mesh);
+    material.0
 }
 
 #[cfg(test)]

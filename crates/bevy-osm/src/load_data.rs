@@ -99,7 +99,11 @@ pub fn insert_chunks_from_quadtree(
             x,
             y,
             elevation: load_elevation_for_chunk(zxy, &asset_server),
-            raster: load_raster_tile_for_chunk(zxy, &config, &asset_server),
+            raster: if config.vector_ground {
+                asset_server.load("osm/empty-tile.webp")
+            } else {
+                load_raster_tile_for_chunk(zxy, &config, &asset_server)
+            },
             vector: load_vector_tile_for_chunk(zxy, &asset_server),
         });
     });
@@ -257,6 +261,15 @@ pub fn load_chunk(
         .tile
         .clone();
 
+    let terrain_material = spawn_elevation_meshes(
+        commands,
+        meshes,
+        materials,
+        &heightmap,
+        chunk_entity,
+        chunk.clone(),
+        config,
+    );
     let thread_pool = AsyncComputeTaskPool::get();
     let building_material = map_materials.unknown_building.clone();
     let facade_materials = map_materials.textured_facades.clone();
@@ -272,6 +285,7 @@ pub fn load_chunk(
     let vector_entity = commands.spawn_empty().id();
     let vector_chunk = chunk.clone();
     let water_material = water_material.0.clone();
+    let vector_ground = config.vector_ground;
 
     let vector_task = thread_pool.spawn(async move {
         let mut computed_strokes: Vec<(Mesh, Option<usize>)> = Vec::new();
@@ -279,6 +293,8 @@ pub fn load_chunk(
         let mut lights = LightMeshes::default();
 
         let water_mesh = crate::water::build_water_mesh(&mvt, &vector_chunk, &heightmap);
+        let ground_image =
+            vector_ground.then(|| crate::ground::build_ground_image(&mvt, &vector_chunk));
         for (tags, layer, source_polygon) in &mvt.instructions {
             let mut light_polygon = source_polygon.clone();
             remap_to_chunk(&mut light_polygon, &vector_chunk);
@@ -484,6 +500,18 @@ pub fn load_chunk(
                 })
                 .collect();
 
+            if let Some(image) = ground_image {
+                let image = world.resource_mut::<Assets<Image>>().add(image);
+                if let Some(material) = world
+                    .resource_mut::<Assets<StandardMaterial>>()
+                    .get_mut(&terrain_material)
+                {
+                    material.base_color_texture = Some(image);
+                } else {
+                    warn!("Ignoring OSM ground image without terrain material");
+                }
+            }
+
             if let Some(handle) = water_handle {
                 let water = world
                     .spawn((
@@ -608,19 +636,6 @@ pub fn load_chunk(
     commands
         .entity(vector_entity)
         .insert(ComputeVectorTile(vector_task));
-
-    spawn_elevation_meshes(
-        commands,
-        meshes,
-        materials,
-        &images
-            .get(elevation)
-            .expect("Image should have loaded by now")
-            .clone(),
-        chunk_entity,
-        chunk.clone(),
-        config,
-    );
 }
 
 pub fn handle_vector_tasks(

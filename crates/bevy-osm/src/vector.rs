@@ -17,11 +17,26 @@ pub struct WaterwayLine {
     pub width: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct GroundPolygon {
+    pub tags: Vec<Tag>,
+    pub layer: OMTLayer,
+    pub polygon: Polygon<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroundLine {
+    pub tags: Vec<Tag>,
+    pub line: LineString<f64>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct VectorTile {
     pub instructions: Vec<PolygonInstruction>,
     pub water: Vec<Polygon<f64>>,
     pub waterways: Vec<WaterwayLine>,
+    pub ground: Vec<GroundPolygon>,
+    pub ground_lines: Vec<GroundLine>,
 }
 
 pub fn parse_pbf(pbf_data: Vec<u8>) -> Result<VectorTile, ParserError> {
@@ -72,6 +87,65 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
 
     for feature in features {
         let tags = get_tags(&feature);
+        if layer_name == OMTLayer::Aeroway {
+            let normalize = |coord: Coord<i32>| Coord {
+                x: (coord.x as f64 - 2048.0) / 4096.0,
+                y: (coord.y as f64 - 2048.0) / 4096.0,
+            };
+            match &feature.geometry {
+                Geometry::Polygon(polygon) => tile.ground.push(GroundPolygon {
+                    tags: tags.clone(),
+                    layer: layer_name.clone(),
+                    polygon: polygon.map_coords(normalize),
+                }),
+                Geometry::MultiPolygon(polygons) => {
+                    tile.ground
+                        .extend(polygons.iter().map(|polygon| GroundPolygon {
+                            tags: tags.clone(),
+                            layer: layer_name.clone(),
+                            polygon: polygon.map_coords(normalize),
+                        }));
+                }
+                Geometry::LineString(line) => tile.ground_lines.push(GroundLine {
+                    tags: tags.clone(),
+                    line: line.map_coords(normalize),
+                }),
+                Geometry::MultiLineString(lines) => {
+                    tile.ground_lines
+                        .extend(lines.iter().map(|line| GroundLine {
+                            tags: tags.clone(),
+                            line: line.map_coords(normalize),
+                        }));
+                }
+                _ => {}
+            }
+        }
+        if matches!(
+            layer_name,
+            OMTLayer::Landcover | OMTLayer::Landuse | OMTLayer::Park
+        ) {
+            let normalize = |coord: Coord<i32>| Coord {
+                x: (coord.x as f64 - 2048.0) / 4096.0,
+                y: (coord.y as f64 - 2048.0) / 4096.0,
+            };
+            let mut add_polygon = |polygon: &Polygon<i32>| {
+                tile.ground.push(GroundPolygon {
+                    tags: tags.clone(),
+                    layer: layer_name.clone(),
+                    polygon: polygon.map_coords(normalize),
+                });
+            };
+            match &feature.geometry {
+                Geometry::Polygon(polygon) => add_polygon(polygon),
+                Geometry::MultiPolygon(polygons) => {
+                    for polygon in polygons {
+                        add_polygon(polygon);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         if matches!(layer_name, OMTLayer::Water | OMTLayer::Waterway) {
             let normalize = |coord: Coord<i32>| Coord {
                 x: (coord.x as f64 - 2048.0) / 4096.0,
@@ -127,6 +201,13 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
                         tile.instructions
                             .push((tags.clone(), layer_name.clone(), poly));
                     }
+                }
+            }
+            Geometry::Polygon(polygon) => {
+                let poly: Vec<Point2D<f32, UnknownUnit>> =
+                    polygon.exterior().iter().map(transform_coord).collect();
+                if !poly.is_empty() {
+                    tile.instructions.push((tags, layer_name.clone(), poly));
                 }
             }
             Geometry::MultiPoint(_) => {

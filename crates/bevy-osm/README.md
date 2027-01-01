@@ -1,5 +1,9 @@
 # OpenStreetMap scenes
 
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), supplied by
+[OpenFreeMap](https://openfreemap.org/). Elevation data is provided by
+[Mapterhorn](https://mapterhorn.com/).
+
 ## Monaco
 
 ![Generated Monaco OSM scene](../../.github/screenshots/monaco.jpg)

@@ -134,6 +134,17 @@ fn osm_ui(
         ensure_session_is_valid(&config.raster_tile_source);
     }
 
+    let mut vector_ground = config.vector_ground;
+    ui.add(Label::new("Vector ground"));
+    ui.checkbox(&mut vector_ground, "Visible");
+    ui.end_row();
+    if vector_ground != config.vector_ground {
+        config.vector_ground = vector_ground;
+        for (entity, mut quadtree) in quadtrees.iter_mut() {
+            quadtree.root.destruct(&entity, commands);
+        }
+    }
+
     ui.add(Label::new("Lights"));
     ui.checkbox(&mut config.lights_visible, "Visible");
     ui.end_row();
