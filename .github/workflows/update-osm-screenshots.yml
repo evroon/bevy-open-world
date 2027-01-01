@@ -61,6 +61,14 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-osm-screenshots
 
+      - name: Cache public map assets
+        uses: actions/cache@v6
+        with:
+          path: .web-asset-cache
+          key: osm-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            osm-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-
+
       - uses: actions-rs/toolchain@v1
         with:
           toolchain: stable

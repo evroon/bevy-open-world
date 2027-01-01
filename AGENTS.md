@@ -3,6 +3,7 @@
 ## Rust project
 
 - This is a Rust 2024 Cargo workspace; local crates live under `crates/*`.
+- In agent sessions, do not compile code or run formatting, tests, or linters locally. Run these through GitHub Actions workflows instead.
 - Run focused tests with `cargo test -p <crate> --lib`; the CI suite is `cargo test --all-features --workspace`.
 - Before handoff, run `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
 - `unsafe_code` is denied and workspace Clippy warnings are errors. Keep Git dependencies pinned to the revisions in `Cargo.toml`.

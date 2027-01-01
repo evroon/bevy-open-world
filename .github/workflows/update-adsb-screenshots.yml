@@ -41,6 +41,20 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-osm-screenshots
 
+      - name: Cache public map assets
+        uses: actions/cache@v6
+        with:
+          path: .web-asset-cache
+          key: adsb-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            adsb-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-
+
+      - name: Cache filtered historical tracks
+        uses: actions/cache@v6
+        with:
+          path: .scenario-data/adsb
+          key: adsb-tracks-v1-${{ hashFiles('scripts/filter_adsblol.py', '.github/workflows/update-adsb-screenshots.yml') }}
+
       - uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
@@ -78,10 +92,15 @@ jobs:
             else
               set -- 52.0 19.0 5000
             fi
-            python3 scripts/filter_adsblol.py 2025-12-30 \
-              --center "$1" "$2" --radius-km "$3" \
-              --output "$RUNNER_TEMP/adsb/$location.csv.gz"
-            gzip -dc "$RUNNER_TEMP/adsb/$location.csv.gz" > "$RUNNER_TEMP/adsb/$location.csv"
+            mkdir -p .scenario-data/adsb
+            tracks=".scenario-data/adsb/$location.csv.gz"
+            if [ ! -f "$tracks" ]; then
+              python3 scripts/filter_adsblol.py 2025-12-30 \
+                --center "$1" "$2" --radius-km "$3" \
+                --output "$tracks"
+            fi
+            gzip -t "$tracks"
+            gzip -dc "$tracks" > "$RUNNER_TEMP/adsb/$location.csv"
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
               --adsb-csv "$RUNNER_TEMP/adsb/$location.csv" \

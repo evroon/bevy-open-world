@@ -177,15 +177,15 @@ impl Plugin for TrafficPlugin {
     }
 }
 
-const MAX_VEHICLES: usize = 512;
+const MAX_VEHICLES: usize = 2048;
 const MAX_SEGMENTS: usize = 50_000;
 const TRAFFIC_RANGE: f32 = 15_000.0;
 const BAND_LIMITS: [(f32, usize); 5] = [
-    (500.0, 192),
-    (2_000.0, 96),
-    (5_000.0, 80),
-    (10_000.0, 72),
-    (TRAFFIC_RANGE, 72),
+    (500.0, 384),
+    (2_000.0, 512),
+    (5_000.0, 512),
+    (10_000.0, 384),
+    (TRAFFIC_RANGE, 256),
 ];
 
 #[derive(Resource)]
@@ -305,12 +305,11 @@ fn segment_id(id: EdgeId) -> EdgeId {
     if id.0 <= id.1 { id } else { EdgeId(id.1, id.0) }
 }
 
-fn spawn_on_edge(kind: TrafficKind, length: f32, seed: u32) -> bool {
-    let spacing = match kind {
-        TrafficKind::Road => 60.0,
-        TrafficKind::Rail | TrafficKind::Ferry => 150.0,
-    };
-    seed % 10_000 < ((length / spacing).min(1.0) * 10_000.0) as u32
+fn vehicle_spacing(kind: TrafficKind) -> f32 {
+    match kind {
+        TrafficKind::Road => 30.0,
+        TrafficKind::Rail | TrafficKind::Ferry => 300.0,
+    }
 }
 
 fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
@@ -323,9 +322,10 @@ fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
 fn vehicle_candidates(
     graph: &TrafficGraph,
     camera_position: Vec3,
-    present: &std::collections::HashSet<EdgeId>,
+    view: Option<(&Camera, &GlobalTransform)>,
+    present: &HashMap<EdgeId, Vec<f32>>,
     mut band_counts: [usize; BAND_LIMITS.len()],
-) -> Vec<EdgeId> {
+) -> Vec<(EdgeId, f32)> {
     let mut ids: Vec<_> = graph
         .edges
         .iter()
@@ -333,31 +333,49 @@ fn vehicle_candidates(
         .map(|(id, _)| *id)
         .collect();
     ids.sort_unstable_by_key(|id| {
+        let edge = graph.edges[id];
+        let midpoint = (edge.start + edge.end) * 0.5;
+        let visible = view.is_some_and(|(camera, transform)| {
+            camera.world_to_viewport(transform, midpoint).is_ok_and(|point| {
+                camera.logical_viewport_size().is_some_and(|size| {
+                    point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
+                })
+            })
+        });
         (
-            traffic_band(
-                camera_position,
-                (graph.edges[id].start + graph.edges[id].end) * 0.5,
-            ),
+            !visible,
+            traffic_band(camera_position, midpoint),
             edge_seed(*id),
             *id,
         )
     });
-    ids.into_iter()
-        .filter(|id| {
-            let edge = graph.edges[id];
-            let Some(band) = traffic_band(camera_position, (edge.start + edge.end) * 0.5) else {
-                return false;
+    let mut candidates = Vec::new();
+    for id in ids {
+        let edge = graph.edges[&id];
+        let length = edge.start.distance(edge.end);
+        let spacing = vehicle_spacing(id.0.kind);
+        let expected = length / spacing;
+        let count = (expected.floor() as usize
+            + usize::from((edge_seed(id) % 10_000) as f32 / 10_000.0 < expected.fract()))
+        .min(32);
+        for slot in 0..count {
+            let progress = (slot as f32 + 0.5) / count as f32;
+            let Some(band) = traffic_band(camera_position, edge.start.lerp(edge.end, progress))
+            else {
+                continue;
             };
             if band_counts[band] >= BAND_LIMITS[band].1
-                || present.contains(id)
-                || !spawn_on_edge(id.0.kind, edge.start.distance(edge.end), edge_seed(*id))
+                || present.get(&id).is_some_and(|positions| {
+                    positions.iter().any(|other| (other - progress).abs() * length < spacing * 0.5)
+                })
             {
-                return false;
+                continue;
             }
             band_counts[band] += 1;
-            true
-        })
-        .collect()
+            candidates.push((id, progress));
+        }
+    }
+    candidates
 }
 
 fn spawn_vehicles(
@@ -374,11 +392,11 @@ fn spawn_vehicles(
         return;
     }
     *elapsed = 0.0;
-    let Some((_, camera)) = cameras.iter().find(|(camera, _)| camera.is_active) else {
+    let Some((camera, camera_transform)) = cameras.iter().find(|(camera, _)| camera.is_active) else {
         return;
     };
-    let camera_position = camera.translation();
-    let mut present = std::collections::HashSet::new();
+    let camera_position = camera_transform.translation();
+    let mut present: HashMap<EdgeId, Vec<f32>> = HashMap::new();
     let mut count = 0;
     let mut band_counts = [0; BAND_LIMITS.len()];
     for (entity, vehicle, transform) in &vehicles {
@@ -390,16 +408,16 @@ fn spawn_vehicles(
             commands.entity(entity).despawn();
             continue;
         }
-        present.insert(vehicle.edge);
+        present.entry(vehicle.edge).or_default().push(vehicle.progress);
         count += 1;
         band_counts[band] += 1;
     }
     if count >= MAX_VEHICLES {
         return;
     }
-    let ids = vehicle_candidates(&graph, camera_position, &present, band_counts);
+    let ids = vehicle_candidates(&graph, camera_position, Some((camera, camera_transform)), &present, band_counts);
     let before = count;
-    for id in ids {
+    for (id, progress) in ids {
         if count >= MAX_VEHICLES {
             break;
         }
@@ -428,7 +446,7 @@ fn spawn_vehicles(
         let root = commands
             .spawn((
                 TrafficVehicle,
-                Transform::from_translation(edge.start),
+                Transform::from_translation(edge.start.lerp(edge.end, progress)),
                 Visibility::Inherited,
             ))
             .id();
@@ -510,7 +528,7 @@ fn spawn_vehicles(
         }
         commands.entity(root).insert(Vehicle {
             edge: id,
-            progress: (seed % 1000) as f32 / 1000.0,
+            progress,
             hops: 0,
             width,
             pending_time: 0.0,
@@ -524,7 +542,6 @@ fn spawn_vehicles(
                 marker,
             ],
         });
-        present.insert(id);
         count += 1;
     }
     debug!(
@@ -969,11 +986,21 @@ mod tests {
     }
 
     #[test]
-    fn road_traffic_is_denser_than_rail_or_ferry() {
-        assert!(spawn_on_edge(TrafficKind::Road, 30.0, 3_000));
-        assert!(!spawn_on_edge(TrafficKind::Rail, 30.0, 3_000));
-        assert!(!spawn_on_edge(TrafficKind::Ferry, 30.0, 3_000));
-        assert!(!spawn_on_edge(TrafficKind::Road, 30.0, 5_000));
+    fn long_roads_have_multiple_spaced_vehicles() {
+        let start = Vec3::ZERO;
+        let end = Vec3::X * 120.0;
+        let id = EdgeId(
+            Node::new(start, 0, TrafficKind::Road),
+            Node::new(end, 0, TrafficKind::Road),
+        );
+        let mut graph = TrafficGraph::default();
+        graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
+        let candidates = vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        assert_eq!(candidates.len(), 4);
+        let existing = HashMap::from([(id, vec![candidates[1].1])]);
+        let remaining = vehicle_candidates(&graph, Vec3::ZERO, None, &existing, [1, 0, 0, 0, 0]);
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().all(|(_, progress)| *progress != candidates[1].1));
     }
 
     #[test]
@@ -1056,10 +1083,10 @@ mod tests {
                 outside = Some(id);
             }
         }
-        let candidates = vehicle_candidates(&graph, Vec3::ZERO, &default(), [0; BAND_LIMITS.len()]);
-        assert!(candidates.contains(&distant.unwrap()));
-        assert!(!candidates.contains(&outside.unwrap()));
-        assert!(candidates.len() <= BAND_LIMITS[0].1 + 1);
+        let candidates = vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        assert!(candidates.iter().any(|(id, _)| *id == distant.unwrap()));
+        assert!(!candidates.iter().any(|(id, _)| *id == outside.unwrap()));
+        assert!(candidates.len() <= BAND_LIMITS[0].1 + 3);
     }
 
     #[test]

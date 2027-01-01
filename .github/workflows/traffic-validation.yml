@@ -1,0 +1,75 @@
+name: Traffic validation
+
+on:
+  push:
+    branches: [automatic-engine]
+    paths:
+      - .github/workflows/traffic-validation.yml
+      - crates/bevy-osm/src/traffic.rs
+      - src/bin/osm_screenshot.rs
+      - examples/osm.rs
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          components: rustfmt
+          override: true
+      - run: |
+          cargo fmt --all
+          git diff --binary > format.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: format-patch
+          path: format.patch
+
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
+          restore-keys: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      - name: Install rendering packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd_path"
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+      - name: Check documentation access
+        run: curl --location --fail --max-time 30 --output /dev/null https://docs.rs/bevy/0.19.0/bevy/pbr/index.html
+      - name: Render Gibraltar
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          RUST_LOG: bevy_osm::traffic=debug
+        run: |
+          cargo build --bin osm-screenshot
+          xvfb-run -a target/debug/osm-screenshot --location gibraltar \
+            --settle-seconds 3 --output "$RUNNER_TEMP/gibraltar.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: traffic-gibraltar
+          path: ${{ runner.temp }}/gibraltar.png
+          if-no-files-found: warn

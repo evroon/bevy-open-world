@@ -43,7 +43,7 @@ fn spawn_camera(mut commands: Commands) {
     camera.insert(WhereWasI::from_name("osm_camera"));
     camera.insert(Projection::Perspective(PerspectiveProjection {
         near: 0.1,
-        far: 100.0,
+        far: 100_000.0,
         ..default()
     }));
 }
