@@ -153,7 +153,7 @@ fn update_trails(
     }
 
     let (positions, colors) = trail_vertices(&tracks, &display);
-    let mesh = meshes
+    let mut mesh = meshes
         .get_mut(&trail.0)
         .expect("historical trail mesh must exist");
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
