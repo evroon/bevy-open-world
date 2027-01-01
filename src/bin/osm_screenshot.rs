@@ -448,15 +448,35 @@ fn focus_traffic_camera(
     let Some((entity, vehicle)) = focused
         .and_then(|entity| vehicles.get(entity).ok())
         .or_else(|| {
-            vehicles
+            let candidates: Vec<_> = vehicles
                 .iter()
                 .filter(|(_, transform)| transform.translation() != Vec3::ZERO)
-                .min_by(|(_, a), (_, b)| {
-                    a.translation()
+                .collect();
+            candidates.iter().copied().max_by(|(_, a), (_, b)| {
+                let nearby = |transform: &GlobalTransform| {
+                    candidates
+                        .iter()
+                        .filter(|(_, other)| {
+                            transform
+                                .translation()
+                                .xz()
+                                .distance_squared(other.translation().xz())
+                                < 30.0_f32.powi(2)
+                        })
+                        .count()
+                };
+                let density = if closeup.showcase {
+                    nearby(a).cmp(&nearby(b))
+                } else {
+                    std::cmp::Ordering::Equal
+                };
+                density.then_with(|| {
+                    b.translation()
                         .xz()
                         .length_squared()
-                        .total_cmp(&b.translation().xz().length_squared())
+                        .total_cmp(&a.translation().xz().length_squared())
                 })
+            })
         })
     else {
         closeup.focused = false;
@@ -953,7 +973,13 @@ mod tests {
     fn traffic_showcase_requires_osm_and_cannot_use_far_view() {
         let options = parse_args_from(["--traffic-showcase"].map(str::to_owned)).unwrap();
         assert!(options.traffic_closeup && options.traffic_showcase);
-        assert!(parse_args_from(["--scene", "simple", "--traffic-showcase"].map(str::to_owned)).is_err());
-        assert!(parse_args_from(["--traffic-showcase", "--traffic-closeup-far"].map(str::to_owned)).is_err());
+        assert!(
+            parse_args_from(["--scene", "simple", "--traffic-showcase"].map(str::to_owned))
+                .is_err()
+        );
+        assert!(
+            parse_args_from(["--traffic-showcase", "--traffic-closeup-far"].map(str::to_owned))
+                .is_err()
+        );
     }
 }

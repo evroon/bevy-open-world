@@ -282,6 +282,14 @@ fn segment_id(id: EdgeId) -> EdgeId {
     if id.0 <= id.1 { id } else { EdgeId(id.1, id.0) }
 }
 
+fn spawn_on_edge(kind: TrafficKind, length: f32, seed: u32) -> bool {
+    let spacing = match kind {
+        TrafficKind::Road => 60.0,
+        TrafficKind::Rail | TrafficKind::Ferry => 150.0,
+    };
+    seed % 10_000 < ((length / spacing).min(1.0) * 10_000.0) as u32
+}
+
 fn spawn_vehicles(
     mut commands: Commands,
     graph: Res<TrafficGraph>,
@@ -334,7 +342,7 @@ fn spawn_vehicles(
         let edge = graph.edges[&id];
         let length = edge.start.distance(edge.end);
         let seed = edge_seed(id);
-        if present.contains(&id) || seed % 10_000 >= ((length / 150.0).min(1.0) * 10_000.0) as u32 {
+        if present.contains(&id) || !spawn_on_edge(id.0.kind, length, seed) {
             continue;
         }
         let (width, height, length, color, roof_color) = match id.0.kind {
@@ -865,6 +873,14 @@ mod tests {
         assert!(motorway.speed > service.speed);
         let limited = parse(&[("class", "minor"), ("maxspeed", "30 mph")]).unwrap();
         assert!((limited.speed - 13.4112).abs() < 0.001);
+    }
+
+    #[test]
+    fn road_traffic_is_denser_than_rail_or_ferry() {
+        assert!(spawn_on_edge(TrafficKind::Road, 30.0, 3_000));
+        assert!(!spawn_on_edge(TrafficKind::Rail, 30.0, 3_000));
+        assert!(!spawn_on_edge(TrafficKind::Ferry, 30.0, 3_000));
+        assert!(!spawn_on_edge(TrafficKind::Road, 30.0, 5_000));
     }
 
     #[test]

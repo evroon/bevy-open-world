@@ -5,6 +5,7 @@ on:
     branches: [automatic-engine]
     paths:
       - src/bin/osm_screenshot.rs
+      - crates/bevy-osm/src/traffic.rs
       - .github/workflows/traffic-showcase.yml
 
 permissions:
@@ -88,3 +89,5 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - name: Run screenshot argument tests
         run: cargo test --bin osm-screenshot traffic
+      - name: Run traffic density test
+        run: cargo test -p bevy-osm --lib road_traffic_is_denser_than_rail_or_ferry
