@@ -176,7 +176,7 @@ impl Plugin for TrafficPlugin {
 }
 
 const MAX_VEHICLES: usize = 512;
-const MAX_EDGES: usize = 100_000;
+const MAX_SEGMENTS: usize = 50_000;
 
 #[derive(Resource)]
 struct VehicleAssets {
@@ -270,6 +270,14 @@ fn edge_seed(id: EdgeId) -> u32 {
     value ^= value >> 16;
     value = value.wrapping_mul(0x7feb_352d);
     value ^ (value >> 15)
+}
+
+fn segment_id(id: EdgeId) -> EdgeId {
+    if id.0 <= id.1 {
+        id
+    } else {
+        EdgeId(id.1, id.0)
+    }
 }
 
 fn spawn_vehicles(
@@ -492,13 +500,17 @@ fn update_vehicle_visibility(
         let paired = use_paired_lights(vehicle.width, world_per_pixel);
         let geometry = !matches!(lighting, TrafficLighting::Night);
         let lights = !matches!(lighting, TrafficLighting::Day);
+        let camera_side = (camera_transform.translation() - transform.translation())
+            .dot(transform.rotation() * Vec3::Z);
+        let front = lights && camera_side >= 0.0;
+        let back = lights && camera_side <= 0.0;
         let desired = [
             geometry,
             geometry,
-            lights && paired,
-            lights && paired,
-            lights && !paired,
-            lights && !paired,
+            front && paired,
+            back && paired,
+            front && !paired,
+            back && !paired,
         ];
         for (entity, show) in vehicle.visuals.into_iter().zip(desired) {
             if let Ok(mut value) = visibility.get_mut(entity) {
@@ -552,10 +564,20 @@ impl TrafficGraph {
             })
             .flat_map(|tile| tile.edges.iter().copied())
             .collect();
-        edges.sort_unstable_by_key(|edge| (edge_seed(edge.id), edge.id));
+        edges.sort_unstable_by_key(|edge| {
+            let segment = segment_id(edge.id);
+            (edge_seed(segment), segment, edge.id)
+        });
+        let mut last_segment = None;
+        let mut segments = 0;
         for edge in edges {
-            if self.edges.len() == MAX_EDGES {
-                break;
+            let segment = segment_id(edge.id);
+            if last_segment != Some(segment) {
+                if segments == MAX_SEGMENTS {
+                    break;
+                }
+                segments += 1;
+                last_segment = Some(segment);
             }
             self.edges.entry(edge.id).or_insert(edge);
         }
@@ -834,6 +856,41 @@ mod tests {
         graph.rebuild(std::iter::empty());
         assert!(graph.edges.is_empty());
         assert!(graph.outgoing.is_empty());
+    }
+
+    #[test]
+    fn graph_limit_keeps_both_directions_of_a_segment() {
+        let mut edges = Vec::new();
+        for i in 0..=MAX_SEGMENTS {
+            let start = Vec3::new(i as f32 * 10.0, 0.0, 0.0);
+            let end = start + Vec3::Z * 10.0;
+            let a = Node::new(start, 0, TrafficKind::Road);
+            let b = Node::new(end, 0, TrafficKind::Road);
+            edges.push(Edge {
+                id: EdgeId(a, b),
+                start,
+                end,
+                speed: 10.0,
+                airport: false,
+            });
+            edges.push(Edge {
+                id: EdgeId(b, a),
+                start: end,
+                end: start,
+                speed: 10.0,
+                airport: false,
+            });
+        }
+        let tile = TrafficTile {
+            edges,
+            ..default()
+        };
+        let mut graph = TrafficGraph::default();
+        graph.rebuild(std::iter::once(&tile));
+        assert_eq!(graph.edges.len(), MAX_SEGMENTS * 2);
+        for id in graph.edges.keys() {
+            assert!(graph.edges.contains_key(&EdgeId(id.1, id.0)));
+        }
     }
 
     #[test]

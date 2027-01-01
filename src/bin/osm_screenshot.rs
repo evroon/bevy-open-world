@@ -427,75 +427,75 @@ fn spawn_camera(
         (Vec3::ZERO, Vec3::new(0.0, 100.0, 100.0), overview(200.0))
     } else {
         match config.location {
-        Location::London if history.is_some() => (
-            Vec3::ZERO,
-            Vec3::new(0.0, 180_000.0, 1.0),
-            overview(160_000.0),
-        ),
-        Location::Europe => (
-            Vec3::ZERO,
-            Vec3::new(0.0, 7_000_000.0, 1_000.0),
-            Projection::Orthographic(OrthographicProjection {
-                scaling_mode: ScalingMode::FixedVertical {
-                    viewport_height: 6_000_000.0,
-                },
-                far: 20_000_000.0,
-                ..OrthographicProjection::default_3d()
-            }),
-        ),
-        Location::Amsterdam => (
-            Vec3::new(-400.0, 0.0, 0.0),
-            Vec3::new(0.0, 1_100.0, 650.0),
-            overview(3_600.0),
-        ),
-        Location::Schiphol => (
-            // Center on the runway complex, west of the passenger terminals.
-            Vec3::new(-2_000.0, 0.0, -950.0),
-            Vec3::new(0.0, 2_250.0, 650.0),
-            overview(11_500.0),
-        ),
-        Location::LosAngeles => (
-            Vec3::ZERO,
-            Vec3::new(0.0, 1_500.0, 350.0),
-            overview(1_750.0),
-        ),
-        Location::Monaco => (
-            Vec3::ZERO,
-            Vec3::new(0.0, 2_300.0, 2_300.0),
-            overview(3_200.0),
-        ),
-        Location::NewYork => (
-            Vec3::new(-1_500.0, 170.0, -250.0),
-            Vec3::new(140.0, 35.0, 1_750.0),
-            Projection::Perspective(PerspectiveProjection {
-                far: 100_000.0,
-                ..default()
-            }),
-        ),
-        Location::LondonCityAirport => london_city_view(),
-        Location::RioDeJaneiro => (
-            Vec3::new(-700.0, 0.0, -800.0),
-            Vec3::new(4_200.0, 4_500.0, 6_000.0),
-            overview(7_500.0),
-        ),
-        Location::Florence => (
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(900.0, 105.0, 1_100.0),
-            Projection::Perspective(PerspectiveProjection {
-                far: 100_000.0,
-                ..default()
-            }),
-        ),
-        Location::Gibraltar => gibraltar_view(),
-        _ => (
-            Vec3::ZERO,
-            Vec3::new(0.0, 200.0, 260.0),
-            Projection::Perspective(PerspectiveProjection {
-                near: 0.1,
-                far: 100_000.0,
-                ..default()
-            }),
-        ),
+            Location::London if history.is_some() => (
+                Vec3::ZERO,
+                Vec3::new(0.0, 180_000.0, 1.0),
+                overview(160_000.0),
+            ),
+            Location::Europe => (
+                Vec3::ZERO,
+                Vec3::new(0.0, 7_000_000.0, 1_000.0),
+                Projection::Orthographic(OrthographicProjection {
+                    scaling_mode: ScalingMode::FixedVertical {
+                        viewport_height: 6_000_000.0,
+                    },
+                    far: 20_000_000.0,
+                    ..OrthographicProjection::default_3d()
+                }),
+            ),
+            Location::Amsterdam => (
+                Vec3::new(-400.0, 0.0, 0.0),
+                Vec3::new(0.0, 1_100.0, 650.0),
+                overview(3_600.0),
+            ),
+            Location::Schiphol => (
+                // Center on the runway complex, west of the passenger terminals.
+                Vec3::new(-2_000.0, 0.0, -950.0),
+                Vec3::new(0.0, 2_250.0, 650.0),
+                overview(11_500.0),
+            ),
+            Location::LosAngeles => (
+                Vec3::ZERO,
+                Vec3::new(0.0, 1_500.0, 350.0),
+                overview(1_750.0),
+            ),
+            Location::Monaco => (
+                Vec3::ZERO,
+                Vec3::new(0.0, 2_300.0, 2_300.0),
+                overview(3_200.0),
+            ),
+            Location::NewYork => (
+                Vec3::new(-1_500.0, 170.0, -250.0),
+                Vec3::new(140.0, 35.0, 1_750.0),
+                Projection::Perspective(PerspectiveProjection {
+                    far: 100_000.0,
+                    ..default()
+                }),
+            ),
+            Location::LondonCityAirport => london_city_view(),
+            Location::RioDeJaneiro => (
+                Vec3::new(-700.0, 0.0, -800.0),
+                Vec3::new(4_200.0, 4_500.0, 6_000.0),
+                overview(7_500.0),
+            ),
+            Location::Florence => (
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(900.0, 105.0, 1_100.0),
+                Projection::Perspective(PerspectiveProjection {
+                    far: 100_000.0,
+                    ..default()
+                }),
+            ),
+            Location::Gibraltar => gibraltar_view(),
+            _ => (
+                Vec3::ZERO,
+                Vec3::new(0.0, 200.0, 260.0),
+                Projection::Perspective(PerspectiveProjection {
+                    near: 0.1,
+                    far: 100_000.0,
+                    ..default()
+                }),
+            ),
         }
     };
     if let Some(history) = history.as_deref_mut() {
