@@ -91,7 +91,7 @@ historical tracks. Cache misses fetch the data again; the caches are not require
 screenshot regression.
 
 The **Scenario videos** workflow renders 30-second, 1440p videos at 30 fps for the published OSM
-and ADS-B views. Run it from the Actions tab or with
+and ADS-B views. Once the workflow is on the default branch, run it from the Actions tab or with
 `gh workflow run scenario-videos.yml --ref <branch>`, then download the named video artifacts from
 the run. Artifacts expire after seven days; rerun the workflow to regenerate them.
 
