@@ -57,9 +57,8 @@ impl VideoCapture {
         history: Option<&mut HistoryDisplay>,
     ) {
         time.pause();
-        *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / f64::from(FPS),
-        ));
+        *strategy =
+            TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / f64::from(FPS)));
         if let Some(history) = history {
             history.current_time -= f64::from(self.frame_count) / f64::from(FPS);
             history.bounds =
