@@ -10,6 +10,7 @@ on:
       - .github/workflows/traffic-range-check.yml
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
