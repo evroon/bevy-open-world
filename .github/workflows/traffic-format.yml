@@ -11,6 +11,30 @@ permissions:
   contents: read
 
 jobs:
+  traffic-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
+          restore-keys: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - name: Run traffic tests
+        run: cargo test -p bevy-osm --lib traffic::tests
+
   format:
     runs-on: ubuntu-24.04
     steps:

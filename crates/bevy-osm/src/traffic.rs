@@ -131,7 +131,12 @@ struct Edge {
 }
 
 #[derive(Component, Default)]
-struct TrafficTile(Vec<Edge>);
+struct TrafficTile {
+    z: i8,
+    x: i32,
+    y: i32,
+    edges: Vec<Edge>,
+}
 
 #[derive(Resource, Default)]
 struct TrafficGraph {
@@ -523,7 +528,11 @@ impl TrafficGraph {
     fn rebuild<'a>(&mut self, tiles: impl Iterator<Item = &'a TrafficTile>) {
         self.edges.clear();
         self.outgoing.clear();
-        let mut edges: Vec<_> = tiles.flat_map(|tile| tile.0.iter().copied()).collect();
+        let tiles: Vec<_> = tiles.collect();
+        let keys: std::collections::HashSet<_> = tiles.iter().map(|tile| (tile.z, tile.x, tile.y)).collect();
+        let mut edges: Vec<_> = tiles.into_iter().filter(|tile| {
+            !(1..=tile.z).any(|shift| keys.contains(&(tile.z - shift, tile.x >> shift, tile.y >> shift)))
+        }).flat_map(|tile| tile.edges.iter().copied()).collect();
         edges.sort_unstable_by_key(|edge| (edge_seed(edge.id), edge.id));
         for edge in edges {
             if self.edges.len() == MAX_EDGES {
@@ -661,13 +670,18 @@ fn collect_traffic_tiles(
         else {
             continue;
         };
-        commands.entity(entity).insert(TrafficTile(tile_edges(
-            chunk,
-            node.rect,
-            heightmap,
-            &tile.tile.traffic_lines,
-            &tile.tile.ground,
-        )));
+        commands.entity(entity).insert(TrafficTile {
+            z: chunk.z,
+            x: chunk.x,
+            y: chunk.y,
+            edges: tile_edges(
+                chunk,
+                node.rect,
+                heightmap,
+                &tile.tile.traffic_lines,
+                &tile.tile.ground,
+            ),
+        });
     }
 }
 
@@ -787,7 +801,7 @@ mod tests {
             speed: 10.0,
             airport: false,
         };
-        let tile = TrafficTile(vec![edge, edge]);
+        let tile = TrafficTile { edges: vec![edge, edge], ..default() };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&tile));
         assert_eq!(graph.edges.len(), 1);
@@ -818,7 +832,7 @@ mod tests {
         let c = Node::new(Vec3::X * 200.0, 0, TrafficKind::Road);
         let first = Edge { id: EdgeId(a, b), start: Vec3::ZERO, end: Vec3::X * 100.0, speed: 10.0, airport: false };
         let second = Edge { id: EdgeId(b, c), start: Vec3::X * 100.0, end: Vec3::X * 200.0, speed: 20.0, airport: false };
-        let tile = TrafficTile(vec![first, second]);
+        let tile = TrafficTile { edges: vec![first, second], ..default() };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&tile));
         let mut vehicle = Vehicle {
@@ -833,5 +847,26 @@ mod tests {
         assert_eq!(vehicle.edge, second.id);
         assert!((vehicle.progress - 0.4).abs() < 0.0001);
         assert!(!advance_vehicle(&mut vehicle, &graph, 4.0));
+    }
+
+    #[test]
+    fn parent_and_child_tiles_do_not_duplicate_traffic() {
+        let a = Node::new(Vec3::ZERO, 0, TrafficKind::Road);
+        let b = Node::new(Vec3::X * 100.0, 0, TrafficKind::Road);
+        let c = Node::new(Vec3::X * 50.0, 0, TrafficKind::Road);
+        let parent = TrafficTile {
+            z: 1, x: 1, y: 1,
+            edges: vec![Edge { id: EdgeId(a, b), start: Vec3::ZERO, end: Vec3::X * 100.0, speed: 10.0, airport: false }],
+        };
+        let child = TrafficTile {
+            z: 2, x: 2, y: 2,
+            edges: vec![Edge { id: EdgeId(a, c), start: Vec3::ZERO, end: Vec3::X * 50.0, speed: 10.0, airport: false }],
+        };
+        let mut graph = TrafficGraph::default();
+        graph.rebuild([&parent, &child].into_iter());
+        assert!(graph.edges.contains_key(&EdgeId(a, b)));
+        assert!(!graph.edges.contains_key(&EdgeId(a, c)));
+        graph.rebuild([&child].into_iter());
+        assert!(graph.edges.contains_key(&EdgeId(a, c)));
     }
 }
