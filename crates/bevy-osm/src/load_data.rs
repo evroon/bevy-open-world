@@ -22,7 +22,7 @@ use crate::{
     schema::layer::OMTLayer,
     tag::Tag,
     theme::get_way_build_instruction_openfreemap_for_chunk,
-    traffic::{clip_segment, traffic_line},
+    traffic::{TrafficKind, clip_segment, traffic_line},
     water::MapWaterMaterial,
 };
 use bevy::{
@@ -277,6 +277,10 @@ fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
     width * (1 << zoom.saturating_sub(MAX_VECTOR_TILE_ZOOM)) as f32
 }
 
+fn traffic_road_width(width: f32, chunk: &Chunk) -> f32 {
+    overzoom_stroke_width(width, chunk.z as u8).max(5.5 / chunk.get_size_in_meters().x)
+}
+
 fn is_underground(tags: &[Tag]) -> bool {
     tags.iter().any(|tag| match tag.key.as_str() {
         "brunnel" => tag.val == "tunnel",
@@ -411,8 +415,9 @@ pub fn load_chunk(
             if textured_surfaces && *layer == OMTLayer::Transportation && is_underground(tags) {
                 continue;
             }
-            let clipped_traffic = vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM
-                && traffic_line(tags, layer, source_polygon).is_some();
+            let route = traffic_line(tags, layer, source_polygon);
+            let road_traffic = route.as_ref().is_some_and(|line| line.kind == TrafficKind::Road);
+            let clipped_traffic = vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM && route.is_some();
             let polygons = if clipped_traffic {
                 overzoom_traffic_strokes(source_polygon, &vector_chunk)
             } else {
@@ -423,10 +428,13 @@ pub fn load_chunk(
                 vec![polygon]
             };
             let instructions = polygons.into_iter().flat_map(|polygon| {
-                let extra = textured_surfaces
+                let extra = (textured_surfaces || road_traffic)
                     .then(|| extra_textured_stroke(tags, layer, &polygon))
                     .flatten();
-                if let Some(extra) = extra {
+                if let Some(mut extra) = extra {
+                    if !textured_surfaces && let BuildInstruction::Stroke(stroke) = &mut extra {
+                        stroke.color = Color::linear_rgb(0.3, 0.3, 0.3);
+                    }
                     vec![extra]
                 } else {
                     get_way_build_instruction_openfreemap_for_chunk(
@@ -443,9 +451,13 @@ pub fn load_chunk(
                     BuildInstruction::Light(_) => {}
                     BuildInstruction::Stroke(mut stroke) if stroke.polygon.len() >= 2 => {
                         let road = textured_surfaces.then(|| road_texture(tags));
-                        if road.is_some() {
+                        if road_traffic {
+                            stroke.width = traffic_road_width(stroke.width, &vector_chunk);
+                        } else if road.is_some() {
                             stroke.width =
                                 overzoom_stroke_width(stroke.width, vector_chunk.z as u8);
+                        }
+                        if road.is_some() {
                             stroke.color = Color::WHITE;
                         }
                         let width = stroke.width * vector_chunk.get_size_in_meters().x;
@@ -837,6 +849,22 @@ mod material_tests {
         );
         let height = stroke_elevation(Vec3::new(0.51, 0.0, 0.0), &heightmap, &chunk, true);
         assert!((height - 43.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn traffic_roads_are_wide_enough_for_opposing_vehicles() {
+        let chunk = Chunk {
+            x: 2,
+            y: 2,
+            z: 15,
+            elevation_zoom: 12,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+        let size = chunk.get_size_in_meters().x;
+        assert!((traffic_road_width(3.0 / 4096.0, &chunk) * size - 5.5).abs() < 0.01);
+        assert!(traffic_road_width(1.0, &chunk) > 1.0);
     }
 
     #[test]
