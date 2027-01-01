@@ -53,6 +53,11 @@ jobs:
           echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
         if: runner.os == 'linux'
 
+      - name: Verify synthetic scene fixture
+        run: |
+          python3 crates/bevy-osm/tests/make_scene_fixture.py "$RUNNER_TEMP/scene.pbf"
+          cmp "$RUNNER_TEMP/scene.pbf" crates/bevy-osm/tests/fixtures/scene.pbf
+
       - name: Build & run tests
         env:
           WGPU_BACKEND: vulkan

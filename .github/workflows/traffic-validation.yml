@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 crates/bevy-osm/tests/make_scene_fixture.py "$RUNNER_TEMP/scene.pbf"
+      - run: cmp "$RUNNER_TEMP/scene.pbf" crates/bevy-osm/tests/fixtures/scene.pbf
       - uses: actions/upload-artifact@v4
         with:
           name: scene-fixture
@@ -29,7 +30,6 @@ jobs:
           if-no-files-found: error
 
   format:
-    if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

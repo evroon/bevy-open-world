@@ -56,6 +56,8 @@ impl VideoCapture {
         ));
         if let Some(history) = history {
             history.current_time -= f64::from(self.frame_count) / f64::from(FPS);
+            history.bounds =
+                Rect::from_center_size(history.bounds.center(), history.bounds.size() * 1.5);
         }
         self.phase = Phase::Advance;
     }

@@ -968,10 +968,61 @@ fn parse_speed_kmh(value: &str) -> Option<f32> {
 mod tests {
     use super::*;
     use bevy::{
-        asset::RenderAssetUsages,
+        asset::{AssetApp, AssetMetaCheck, AssetPlugin, LoadState, RenderAssetUsages},
+        pbr::ExtendedMaterial,
         render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+        time::TimeUpdateStrategy,
     };
+    use bevy_terrain::water::Water;
     use lyon::math::point;
+
+    #[derive(Resource)]
+    struct SceneFixture(Chunk);
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_scene_fixture(
+        mut commands: Commands,
+        mut started: Local<bool>,
+        fixture: Res<SceneFixture>,
+        mut meshes: ResMut<Assets<Mesh>>,
+        mut materials: ResMut<Assets<StandardMaterial>>,
+        map_materials: Res<crate::material::MapMaterialHandle>,
+        map_meshes: Res<crate::material::MapMeshHandle>,
+        water: Res<crate::water::MapWaterMaterial>,
+        images: Res<Assets<Image>>,
+        tiles: Res<Assets<MVTAsset>>,
+        config: Res<crate::config::OSMConfig>,
+        server: Res<AssetServer>,
+    ) {
+        if *started || !server.is_loaded(fixture.0.vector.id()) {
+            return;
+        }
+        *started = true;
+        let entity = commands
+            .spawn((
+                fixture.0.clone(),
+                QuadTreeNodeComponent {
+                    x: 0,
+                    y: 0,
+                    lod: 0,
+                    rect: Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0)),
+                },
+            ))
+            .id();
+        crate::load_data::load_chunk(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &map_materials,
+            &map_meshes,
+            &water,
+            &images,
+            &tiles,
+            &config,
+            entity,
+            fixture.0.clone(),
+        );
+    }
 
     fn snapshot_hash(lines: &[String]) -> u64 {
         lines
@@ -980,6 +1031,31 @@ mod tests {
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
             })
+    }
+
+    fn snapshot_meshes<T: Component>(world: &mut World) -> Vec<String> {
+        let mut query = world.query_filtered::<
+            (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility),
+            With<T>,
+        >();
+        let mut rows: Vec<_> = query
+            .iter(world)
+            .map(|(mesh, material, visibility)| {
+                let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).expect("scene mesh");
+                let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("mesh positions") {
+                    bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
+                    _ => panic!("unexpected mesh positions"),
+                };
+                let color = world.resource::<Assets<StandardMaterial>>()
+                    .get(&material.0).expect("scene material").base_color.to_linear();
+                format!("{visibility:?}:{:.3},{:.3},{:.3},{:.3}:{}", color.red, color.green,
+                    color.blue, color.alpha, positions.iter().map(|position| {
+                        format!("{:.4},{:.2},{:.4}", position[0], position[1], position[2])
+                    }).collect::<Vec<_>>().join(";"))
+            })
+            .collect();
+        rows.sort();
+        rows
     }
 
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
@@ -1002,17 +1078,9 @@ mod tests {
 
     #[test]
     fn parsed_scene_and_spawned_traffic_match_golden() {
-        let fixtures: [&[u8]; 4] = [
-            include_bytes!("../../../assets/osm/169.pbf"),
-            include_bytes!("../../../assets/osm/1349.pbf"),
-            include_bytes!("../../../assets/osm/2700.pbf"),
-            include_bytes!("../../../assets/osm/3212.pbf"),
-        ];
-        let tile = fixtures
-            .into_iter()
-            .map(|data| crate::vector::parse_pbf(data.to_vec()).expect("fixture must parse"))
-            .max_by_key(|tile| tile.traffic_lines.len())
-            .expect("fixture set must not be empty");
+        let fixture_path = "scene.pbf";
+        let tile = crate::vector::parse_pbf(include_bytes!("../tests/fixtures/scene.pbf").to_vec())
+            .expect("fixture must parse");
         assert!(
             !tile.traffic_lines.is_empty(),
             "fixture must contain traffic routes"
@@ -1028,60 +1096,95 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         );
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin {
+                file_path: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .to_string_lossy()
+                    .into_owned(),
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            },
+        ))
+        .init_asset::<Image>()
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<ExtendedMaterial<StandardMaterial, Water>>()
+        .init_asset::<MVTAsset>()
+        .init_asset_loader::<crate::assets::mvt::MVTAssetLoader>()
+        .init_resource::<crate::material::MapMaterialHandle>()
+        .init_resource::<crate::material::MapMeshHandle>()
+        .init_resource::<crate::water::MapWaterMaterial>()
+        .init_resource::<crate::config::OSMConfig>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
+        .add_plugins(TrafficPlugin)
+        .add_systems(Update, (load_scene_fixture, crate::load_data::handle_vector_tasks));
+        let elevation = app.world_mut().resource_mut::<Assets<Image>>().add(heightmap);
+        let vector = app.world().resource::<AssetServer>().load(fixture_path);
         let chunk = Chunk {
             x: 0,
             y: 0,
             z: 14,
             elevation_zoom: 12,
-            elevation: default(),
+            elevation,
             raster: default(),
-            vector: default(),
+            vector,
         };
-        let mut road_meshes = 0;
-        let mut road_vertices = 0;
-        for (tags, layer, points) in &tile.instructions {
-            if *layer != OMTLayer::Transportation {
-                continue;
+        let vector_id = chunk.vector.id();
+        app.insert_resource(SceneFixture(chunk));
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            GlobalTransform::from_xyz(0.0, 100.0, 0.0),
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            app.update();
+            let world = app.world_mut();
+            if let Some(LoadState::Failed(error)) = world.resource::<AssetServer>().get_load_state(vector_id) {
+                panic!("could not load fixture: {error}");
             }
-            for instruction in crate::theme::get_way_build_instruction_openfreemap_for_chunk(
-                tags.clone(),
-                layer.clone(),
-                points.clone(),
-                &heightmap,
-                &chunk,
-            ) {
-                if let crate::mesh::BuildInstruction::Stroke(stroke) = instruction
-                    && stroke.polygon.len() >= 2
-                {
-                    let mesh = crate::mesh::spawn_stroke_mesh(stroke.polygon.clone(), stroke);
-                    road_meshes += 1;
-                    road_vertices += mesh.count_vertices();
-                }
+            let mut tasks = world.query::<&crate::load_data::ComputeVectorTile>();
+            let tasks_finished = tasks.iter(world).next().is_none();
+            let mut strokes = world.query_filtered::<Entity, With<crate::load_data::OSMStroke>>();
+            if tasks_finished && strokes.iter(world).next().is_some()
+                && !world.resource::<TrafficGraph>().edges.is_empty()
+            {
+                break;
             }
+            assert!(std::time::Instant::now() < deadline, "fixture scene did not become ready");
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let edges = tile_edges(
-            &chunk,
-            Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0)),
-            &heightmap,
-            &tile.traffic_lines,
-            &tile.ground,
-        );
-        let traffic_tile = TrafficTile {
-            z: 14,
-            x: 0,
-            y: 0,
-            edges,
-        };
-        let mut graph = TrafficGraph::default();
-        graph.rebuild(std::iter::once(&traffic_tile));
+        let world = app.world_mut();
+        let road_summary = snapshot_meshes::<crate::load_data::OSMStroke>(world);
+        let road_meshes = road_summary.len();
+        let road_hash = snapshot_hash(&road_summary);
+        let building_summary = snapshot_meshes::<crate::load_data::OSMBuilding>(world);
+        let building_meshes = building_summary.len();
+        let building_hash = snapshot_hash(&building_summary);
+        assert!(road_meshes > 0 && building_meshes > 0, "fixture must produce visible scene meshes");
+        let graph = world.resource::<TrafficGraph>();
         assert!(!graph.edges.is_empty(), "fixture must generate route edges");
+        for kind in [TrafficKind::Road, TrafficKind::Rail, TrafficKind::Ferry] {
+            assert!(graph.edges.keys().any(|id| id.0.kind == kind), "missing {kind:?}");
+        }
+        assert!(graph.edges.values().any(|edge| edge.airport), "missing airport service route");
+        assert!(
+            graph.edges.values().any(|edge| edge.id.0.kind == TrafficKind::Road
+                && (edge.speed - 80.0 / 3.6).abs() < 0.001
+                && !graph.edges.contains_key(&EdgeId(edge.id.1, edge.id.0))),
+            "fixture must preserve the one-way speed-limited road"
+        );
         let mut edge_summary: Vec<_> = graph
             .edges
             .values()
             .map(|edge| {
                 format!(
-                    "{:?}:{}:{}:{}:{}:{:.2}",
-                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed
+                    "{:?}:{}:{}:{}:{}:{}:{:.2}:{}",
+                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z,
+                    edge.id.0.layer, edge.speed, edge.airport
                 )
             })
             .collect();
@@ -1089,21 +1192,34 @@ mod tests {
         let edge_count = edge_summary.len();
         let edge_hash = snapshot_hash(&edge_summary);
         edge_summary.truncate(12);
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .insert_resource(graph)
-            .add_systems(Startup, setup_vehicles)
-            .add_systems(Update, spawn_vehicles);
-        app.world_mut().spawn((
-            Camera3d::default(),
-            Camera::default(),
-            GlobalTransform::from_xyz(0.0, 100.0, 0.0),
-        ));
-        app.update();
-        let world = app.world_mut();
         let mut query = world.query::<(&Vehicle, &Transform)>();
+        let mut vehicle_visuals: Vec<_> = query.iter(world).map(|(vehicle, transform)| {
+            let children = vehicle.visuals.iter().map(|entity| {
+                let mesh_handle = &world.get::<Mesh3d>(*entity).expect("vehicle mesh").0;
+                let material_handle = &world.get::<MeshMaterial3d<StandardMaterial>>(*entity)
+                    .expect("vehicle material").0;
+                let mesh = world.resource::<Assets<Mesh>>().get(mesh_handle).expect("vehicle mesh asset");
+                let material = world.resource::<Assets<StandardMaterial>>()
+                    .get(material_handle).expect("vehicle material asset");
+                let local = world.get::<Transform>(*entity).expect("vehicle visual transform");
+                let visibility = world.get::<Visibility>(*entity).expect("vehicle visual visibility");
+                let color = material.base_color.to_linear();
+                let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("vehicle mesh positions") {
+                    bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
+                    _ => panic!("unexpected vehicle mesh positions"),
+                };
+                format!("{visibility:?}:{:.2},{:.2},{:.2}:{:.2},{:.2},{:.2}:{:.3},{:.3},{:.3}:{:.2},{:.2},{:.2}:{}",
+                    local.translation.x, local.translation.y, local.translation.z,
+                    local.scale.x, local.scale.y, local.scale.z, color.red, color.green, color.blue,
+                    material.emissive.red, material.emissive.green, material.emissive.blue,
+                    positions.iter().map(|position| format!("{:.3},{:.3},{:.3}",
+                        position[0], position[1], position[2])).collect::<Vec<_>>().join(";"))
+            }).collect::<Vec<_>>().join("|");
+            format!("{:?}:{:.1}:{:.1}:{:.1}:{children}", vehicle.edge.0.kind,
+                transform.translation.x, transform.translation.y, transform.translation.z)
+        }).collect();
+        vehicle_visuals.sort();
+        let visual_hash = snapshot_hash(&vehicle_visuals);
         let mut vehicles: Vec<_> = query
             .iter(world)
             .map(|(vehicle, transform)| {
@@ -1122,7 +1238,7 @@ mod tests {
         let vehicle_hash = snapshot_hash(&vehicles);
         vehicles.truncate(12);
         let actual = format!(
-            "traffic_lines={}\nroad_meshes={road_meshes}\nroad_vertices={road_vertices}\nedges={edge_count}\nedge_hash={edge_hash:016x}\nvehicles={vehicle_count}\nvehicle_hash={vehicle_hash:016x}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
+            "fixture={fixture_path}\ntraffic_lines={}\nroad_meshes={road_meshes}\nroad_hash={road_hash:016x}\nbuilding_meshes={building_meshes}\nbuilding_hash={building_hash:016x}\nedges={edge_count}\nedge_hash={edge_hash:016x}\nvehicles={vehicle_count}\nvehicle_hash={vehicle_hash:016x}\nvisual_hash={visual_hash:016x}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
             tile.traffic_lines.len(),
             edge_summary.join("\n"),
             vehicles.join("\n")
