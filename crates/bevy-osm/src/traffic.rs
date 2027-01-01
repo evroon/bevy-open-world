@@ -302,7 +302,11 @@ fn spawn_vehicles(
         let (width, height, length, color) = match id.0.kind {
             TrafficKind::Rail => (3.0, 3.2, 20.0, 0),
             TrafficKind::Ferry => (8.0, 4.0, 25.0, 0),
-            TrafficKind::Road if edge.airport => (2.1, 1.8, 4.8, 5),
+            TrafficKind::Road if edge.airport => match seed % 3 {
+                0 => (2.1, 1.8, 4.8, 5),
+                1 => (2.5, 2.8, 7.0, 0),
+                _ => (1.8, 1.2, 3.2, 0),
+            },
             TrafficKind::Road => match seed % 30 {
                 0 => (2.5, 3.0, 9.0, 4),      // fire engine
                 1 => (2.1, 2.4, 5.5, 0),      // ambulance
@@ -428,13 +432,22 @@ fn advance_vehicle(vehicle: &mut Vehicle, graph: &TrafficGraph, delta: f32) -> b
             return false;
         };
         let reverse = EdgeId(edge.id.1, edge.id.0);
-        let alternatives: Vec<_> = outgoing.iter().copied().filter(|id| *id != reverse).collect();
-        let choices = if alternatives.is_empty() { outgoing.as_slice() } else { alternatives.as_slice() };
+        let alternatives: Vec<_> = outgoing
+            .iter()
+            .copied()
+            .filter(|id| *id != reverse)
+            .collect();
+        let choices = if alternatives.is_empty() {
+            outgoing.as_slice()
+        } else {
+            alternatives.as_slice()
+        };
         if choices.is_empty() {
             return false;
         }
         vehicle.hops += 1;
-        vehicle.edge = choices[(edge_seed(vehicle.edge).wrapping_add(vehicle.hops) as usize) % choices.len()];
+        vehicle.edge =
+            choices[(edge_seed(vehicle.edge).wrapping_add(vehicle.hops) as usize) % choices.len()];
         vehicle.progress = 0.0;
     }
     vehicle.pending_time = remaining;
@@ -529,10 +542,16 @@ impl TrafficGraph {
         self.edges.clear();
         self.outgoing.clear();
         let tiles: Vec<_> = tiles.collect();
-        let keys: std::collections::HashSet<_> = tiles.iter().map(|tile| (tile.z, tile.x, tile.y)).collect();
-        let mut edges: Vec<_> = tiles.into_iter().filter(|tile| {
-            !(1..=tile.z).any(|shift| keys.contains(&(tile.z - shift, tile.x >> shift, tile.y >> shift)))
-        }).flat_map(|tile| tile.edges.iter().copied()).collect();
+        let keys: std::collections::HashSet<_> =
+            tiles.iter().map(|tile| (tile.z, tile.x, tile.y)).collect();
+        let mut edges: Vec<_> = tiles
+            .into_iter()
+            .filter(|tile| {
+                !(1..=tile.z)
+                    .any(|shift| keys.contains(&(tile.z - shift, tile.x >> shift, tile.y >> shift)))
+            })
+            .flat_map(|tile| tile.edges.iter().copied())
+            .collect();
         edges.sort_unstable_by_key(|edge| (edge_seed(edge.id), edge.id));
         for edge in edges {
             if self.edges.len() == MAX_EDGES {
@@ -623,7 +642,7 @@ fn tile_edges(
             let Some((a, b)) = clip_segment(remap(pair[0]), remap(pair[1])) else {
                 continue;
             };
-            let (Some(start), Some(end)) = (world(a, line.kind), world(b, line.kind) ) else {
+            let (Some(start), Some(end)) = (world(a, line.kind), world(b, line.kind)) else {
                 continue;
             };
             let from = Node::new(start, line.layer, line.kind);
@@ -801,7 +820,10 @@ mod tests {
             speed: 10.0,
             airport: false,
         };
-        let tile = TrafficTile { edges: vec![edge, edge], ..default() };
+        let tile = TrafficTile {
+            edges: vec![edge, edge],
+            ..default()
+        };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&tile));
         assert_eq!(graph.edges.len(), 1);
@@ -817,8 +839,14 @@ mod tests {
     #[test]
     fn lighting_follows_solar_elevation_and_projected_separation() {
         assert!(matches!(traffic_lighting(0.01, 1.0), TrafficLighting::Day));
-        assert!(matches!(traffic_lighting(-0.05, 1.0), TrafficLighting::Twilight));
-        assert!(matches!(traffic_lighting(-0.11, 1.0), TrafficLighting::Night));
+        assert!(matches!(
+            traffic_lighting(-0.05, 1.0),
+            TrafficLighting::Twilight
+        ));
+        assert!(matches!(
+            traffic_lighting(-0.11, 1.0),
+            TrafficLighting::Night
+        ));
         assert!(matches!(traffic_lighting(0.1, 0.0), TrafficLighting::Night));
         assert!(use_paired_lights(2.0, 0.5));
         assert!(!use_paired_lights(2.0, 1.0));
@@ -830,9 +858,24 @@ mod tests {
         let a = Node::new(Vec3::ZERO, 0, TrafficKind::Road);
         let b = Node::new(Vec3::X * 100.0, 0, TrafficKind::Road);
         let c = Node::new(Vec3::X * 200.0, 0, TrafficKind::Road);
-        let first = Edge { id: EdgeId(a, b), start: Vec3::ZERO, end: Vec3::X * 100.0, speed: 10.0, airport: false };
-        let second = Edge { id: EdgeId(b, c), start: Vec3::X * 100.0, end: Vec3::X * 200.0, speed: 20.0, airport: false };
-        let tile = TrafficTile { edges: vec![first, second], ..default() };
+        let first = Edge {
+            id: EdgeId(a, b),
+            start: Vec3::ZERO,
+            end: Vec3::X * 100.0,
+            speed: 10.0,
+            airport: false,
+        };
+        let second = Edge {
+            id: EdgeId(b, c),
+            start: Vec3::X * 100.0,
+            end: Vec3::X * 200.0,
+            speed: 20.0,
+            airport: false,
+        };
+        let tile = TrafficTile {
+            edges: vec![first, second],
+            ..default()
+        };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&tile));
         let mut vehicle = Vehicle {
@@ -855,12 +898,28 @@ mod tests {
         let b = Node::new(Vec3::X * 100.0, 0, TrafficKind::Road);
         let c = Node::new(Vec3::X * 50.0, 0, TrafficKind::Road);
         let parent = TrafficTile {
-            z: 1, x: 1, y: 1,
-            edges: vec![Edge { id: EdgeId(a, b), start: Vec3::ZERO, end: Vec3::X * 100.0, speed: 10.0, airport: false }],
+            z: 1,
+            x: 1,
+            y: 1,
+            edges: vec![Edge {
+                id: EdgeId(a, b),
+                start: Vec3::ZERO,
+                end: Vec3::X * 100.0,
+                speed: 10.0,
+                airport: false,
+            }],
         };
         let child = TrafficTile {
-            z: 2, x: 2, y: 2,
-            edges: vec![Edge { id: EdgeId(a, c), start: Vec3::ZERO, end: Vec3::X * 50.0, speed: 10.0, airport: false }],
+            z: 2,
+            x: 2,
+            y: 2,
+            edges: vec![Edge {
+                id: EdgeId(a, c),
+                start: Vec3::ZERO,
+                end: Vec3::X * 50.0,
+                speed: 10.0,
+                airport: false,
+            }],
         };
         let mut graph = TrafficGraph::default();
         graph.rebuild([&parent, &child].into_iter());

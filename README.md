@@ -29,6 +29,7 @@ It also simulates surface traffic on mapped roads, railways and ferry routes. Ve
 one-way restrictions and class-based speeds; roads without a direction tag are treated as two-way.
 Airport service traffic appears where airport areas and suitable service roads are mapped. Vehicle
 geometry is hidden at night, while emissive front and rear lights use distance-dependent detail.
+Use `--traffic-closeup` with an OSM screenshot location to inspect nearby surface traffic.
 It uses OSM land-cover, land-use, and airport polygons to color the terrain by default. Disable
 **Vector ground** in the OSM controls to use the selected raster tile source instead.
 The supplied 3D cameras use screen-space water reflections with the atmosphere as an environment

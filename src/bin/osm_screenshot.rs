@@ -52,10 +52,14 @@ struct Options {
     settle_time: Duration,
     night: bool,
     adsb_csv: Option<PathBuf>,
+    traffic_closeup: bool,
 }
 
 #[derive(Resource)]
 struct NightMode(bool);
+
+#[derive(Resource)]
+struct TrafficCloseup(bool);
 
 #[derive(Resource)]
 struct ScreenshotOptions {
@@ -84,10 +88,12 @@ fn main() {
         settle_time,
         night,
         adsb_csv,
+        traffic_closeup,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
+    app.insert_resource(TrafficCloseup(traffic_closeup));
     if night {
         app.insert_resource(TrafficLighting::Night);
     } else if location == Location::LondonCityAirport {
@@ -213,6 +219,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     let mut settle_seconds = 1.0_f64;
     let mut night = false;
     let mut adsb_csv = None;
+    let mut traffic_closeup = false;
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
@@ -222,7 +229,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe|gibraltar] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
-                     [--adsb-csv PATH]"
+                     [--adsb-csv PATH] [--traffic-closeup]"
                 );
                 process::exit(0);
             }
@@ -254,6 +261,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                 }
             }
             "--night" => night = true,
+            "--traffic-closeup" => traffic_closeup = true,
             "--adsb-csv" => {
                 adsb_csv = Some(PathBuf::from(
                     args.next()
@@ -271,6 +279,9 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     };
     if night && !matches!(scene, Scene::Osm) {
         return Err("--night can only be used with the osm scene".into());
+    }
+    if traffic_closeup && !matches!(scene, Scene::Osm) {
+        return Err("--traffic-closeup requires an osm scene".into());
     }
     let location = match location_name.as_str() {
         "monaco" => Location::Monaco,
@@ -316,6 +327,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
         settle_time: Duration::from_secs_f64(settle_seconds),
         night,
         adsb_csv,
+        traffic_closeup,
     })
 }
 
@@ -396,6 +408,7 @@ fn spawn_camera(
     mut commands: Commands,
     config: Res<OSMConfig>,
     night: Res<NightMode>,
+    closeup: Res<TrafficCloseup>,
     mut history: Option<ResMut<HistoryDisplay>>,
     mut scattering_mediums: ResMut<Assets<ScatteringMedium>>,
 ) {
@@ -410,7 +423,10 @@ fn spawn_camera(
             ..OrthographicProjection::default_3d()
         })
     };
-    let (target, offset, projection) = match config.location {
+    let (target, offset, projection) = if closeup.0 {
+        (Vec3::ZERO, Vec3::new(0.0, 100.0, 100.0), overview(200.0))
+    } else {
+        match config.location {
         Location::London if history.is_some() => (
             Vec3::ZERO,
             Vec3::new(0.0, 180_000.0, 1.0),
@@ -480,6 +496,7 @@ fn spawn_camera(
                 ..default()
             }),
         ),
+        }
     };
     if let Some(history) = history.as_deref_mut() {
         history.bounds = history_view_bounds(target, offset, &projection);

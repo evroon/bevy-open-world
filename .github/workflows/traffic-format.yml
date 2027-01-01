@@ -11,6 +11,52 @@ permissions:
   contents: read
 
 jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
+          restore-keys: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      - name: Install rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd_path"
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+      - name: Render visual checks
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          cargo build --bin osm-screenshot
+          mkdir -p "$RUNNER_TEMP/traffic-visual"
+          xvfb-run -a target/debug/osm-screenshot --location monaco --traffic-closeup \
+            --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/day.jpg"
+          xvfb-run -a target/debug/osm-screenshot --location monaco --traffic-closeup --night \
+            --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/night.jpg"
+          xvfb-run -a target/debug/osm-screenshot --location gibraltar \
+            --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/gibraltar.jpg"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: traffic-visual
+          path: ${{ runner.temp }}/traffic-visual/*.jpg
+          if-no-files-found: warn
+
   traffic-tests:
     runs-on: ubuntu-24.04
     steps:
