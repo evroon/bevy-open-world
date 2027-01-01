@@ -13,6 +13,7 @@ jobs:
   crops:
     runs-on: ubuntu-24.04
     steps:
+      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
       - uses: actions/download-artifact@v4
         with:
           name: traffic-gibraltar
