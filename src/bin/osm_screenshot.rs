@@ -803,7 +803,10 @@ fn capture_screenshot(
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
-        && (!closeup.enabled || closeup.focused.is_some_and(|entity| traffic.contains(entity)))
+        && (!closeup.enabled
+            || closeup
+                .focused
+                .is_some_and(|entity| traffic.contains(entity)))
         && (history.is_some()
             || closeup.far
             || config.location == Location::Europe
@@ -835,7 +838,7 @@ fn capture_screenshot(
             vector_tasks.iter().count(),
             building_meshes.iter().count(),
             texture_ready,
-            !closeup.enabled ||             closeup.focused.is_some(),
+            !closeup.enabled || closeup.focused.is_some(),
         );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());

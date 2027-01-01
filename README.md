@@ -32,15 +32,14 @@ geometry is hidden at night, while emissive front and rear lights use distance-d
 Traffic is shown within 15 km of the camera wherever mapped routes are loaded. Distant daytime
 vehicles use small colored markers; distant nighttime vehicles use single lights. The simulation
 distributes a bounded number of vehicles across distance bands.
-The city-wide views show vehicles at their real-world size; use `--traffic-showcase` for a closer
-view with buildings visible:
+Use `--traffic-showcase` for a closer view with buildings visible:
 
 ![Street-scale daytime traffic in Monaco](.github/screenshots/traffic-day.jpg)
 ![Street-scale nighttime traffic in Monaco](.github/screenshots/traffic-night.jpg)
 
 Use `--traffic-closeup` with an OSM screenshot location to frame and freeze a nearby surface vehicle;
 the diagnostic hides buildings to avoid obscuring it. Use `--traffic-closeup-far` to inspect
-distance-based light detail.
+traffic from approximately 14.9 km away, with map lights hidden to distinguish vehicle lights.
 It uses OSM land-cover, land-use, and airport polygons to color the terrain by default. Disable
 **Vector ground** in the OSM controls to use the selected raster tile source instead.
 The supplied 3D cameras use screen-space water reflections with the atmosphere as an environment
