@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb imagemagick
           icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
           test -n "$icd_path"
           echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
@@ -52,6 +52,8 @@ jobs:
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/night.jpg"
           xvfb-run -a target/debug/osm-screenshot --location monaco --traffic-closeup-far --night \
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/night-far.jpg"
+          convert "$RUNNER_TEMP/traffic-visual/night-far.jpg" -crop 200x200+1180+620 \
+            +repage -filter point -resize 1600x1600 "$RUNNER_TEMP/traffic-visual/night-far-detail.jpg"
           xvfb-run -a target/debug/osm-screenshot --location london-city --traffic-closeup \
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/twilight.jpg"
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
