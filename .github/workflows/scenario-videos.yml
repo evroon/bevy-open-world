@@ -43,6 +43,8 @@ jobs:
           path: .scenario-data/adsb
           key: adsb-tracks-v1-${{ hashFiles('scripts/filter_adsblol.py', '.github/workflows/update-adsb-screenshots.yml') }}
       - name: Fetch filtered historical tracks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .scenario-data/adsb
           for location in schiphol london europe; do
