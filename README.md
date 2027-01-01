@@ -29,6 +29,12 @@ It also simulates surface traffic on mapped roads, railways and ferry routes. Ve
 one-way restrictions and class-based speeds; roads without a direction tag are treated as two-way.
 Airport service traffic appears where airport areas and suitable service roads are mapped. Vehicle
 geometry is hidden at night, while emissive front and rear lights use distance-dependent detail.
+The city-wide views show vehicles at their real-world size; use `--traffic-showcase` for a closer
+view with buildings visible:
+
+![Street-scale daytime traffic in Monaco](.github/screenshots/traffic-day.jpg)
+![Street-scale nighttime traffic in Monaco](.github/screenshots/traffic-night.jpg)
+
 Use `--traffic-closeup` with an OSM screenshot location to frame and freeze a nearby surface vehicle;
 the diagnostic hides buildings to avoid obscuring it. Use `--traffic-closeup-far` to inspect
 distance-based light detail.

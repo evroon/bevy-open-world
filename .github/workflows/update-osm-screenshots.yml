@@ -97,6 +97,15 @@ jobs:
               --settle-seconds 3
             test -s "$output"
           done
+          for time in day night; do
+            night_args=()
+            if [ "$time" = night ]; then night_args+=(--night); fi
+            xvfb-run -a target/debug/osm-screenshot \
+              --location monaco --traffic-showcase "${night_args[@]}" \
+              --output "$RUNNER_TEMP/osm-screenshots/traffic-$time.jpg" \
+              --settle-seconds 3
+            test -s "$RUNNER_TEMP/osm-screenshots/traffic-$time.jpg"
+          done
           xvfb-run -a target/debug/osm-screenshot \
             --location schiphol \
             --output "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg" \
@@ -136,12 +145,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence,gibraltar,europe-night}.jpg .github/screenshots/
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence,gibraltar,europe-night,traffic-day,traffic-night}.jpg .github/screenshots/
           git rm --ignore-unmatch -- .github/screenshots/monaco.png \
             .github/screenshots/amsterdam.png \
             .github/screenshots/schiphol.png \
             .github/screenshots/schiphol-night.png
-          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence,gibraltar,europe-night}.jpg
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence,gibraltar,europe-night,traffic-day,traffic-night}.jpg
           if git diff --cached --quiet; then
             echo "OSM screenshots have not changed"
             exit 0

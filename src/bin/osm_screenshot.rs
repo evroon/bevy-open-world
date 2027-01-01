@@ -468,7 +468,7 @@ fn focus_traffic_camera(
                 let density = if closeup.showcase {
                     nearby(a).cmp(&nearby(b))
                 } else {
-                    std::cmp::Ordering::Equal
+                    core::cmp::Ordering::Equal
                 };
                 density.then_with(|| {
                     b.translation()
