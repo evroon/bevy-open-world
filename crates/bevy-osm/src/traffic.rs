@@ -447,6 +447,19 @@ fn spawn_vehicles(
         count += 1;
         band_counts[band] += 1;
     }
+    let projected = vehicles
+        .iter()
+        .filter(|(_, _, transform)| {
+            camera
+                .world_to_viewport(camera_transform, transform.translation())
+                .is_ok_and(|point| {
+                    camera.logical_viewport_size().is_some_and(|size| {
+                        point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
+                    })
+                })
+        })
+        .count();
+    debug!("Traffic vehicles: {count} in range, {projected} projected on screen");
     if count >= MAX_VEHICLES {
         return;
     }
@@ -969,6 +982,7 @@ mod tests {
     use super::*;
     use bevy::{
         asset::{AssetApp, AssetMetaCheck, AssetPlugin, LoadState, RenderAssetUsages},
+        camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo},
         pbr::ExtendedMaterial,
         render::render_resource::{Extent3d, TextureDimension, TextureFormat},
         time::TimeUpdateStrategy,
@@ -1126,6 +1140,30 @@ mod tests {
         )
     }
 
+    fn snapshot_vehicle_visuals(world: &mut World) -> Vec<String> {
+        let mut query = world.query::<(&Vehicle, &Transform)>();
+        let mut visuals: Vec<_> = query
+            .iter(world)
+            .map(|(vehicle, transform)| {
+                let children = vehicle
+                    .visuals
+                    .iter()
+                    .map(|entity| snapshot_vehicle_visual(world, *entity))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                format!(
+                    "{:?}:{:.1}:{:.1}:{:.1}:{children}",
+                    vehicle.edge.0.kind,
+                    transform.translation.x,
+                    transform.translation.y,
+                    transform.translation.z
+                )
+            })
+            .collect();
+        visuals.sort();
+        visuals
+    }
+
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
         values
             .iter()
@@ -1213,8 +1251,18 @@ mod tests {
         app.insert_resource(SceneFixture(chunk));
         app.world_mut().spawn((
             Camera3d::default(),
-            Camera::default(),
-            Transform::from_xyz(0.0, 100.0, 0.0),
+            Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: PerspectiveProjection::default().get_clip_from_view(),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(1920, 1080),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            Transform::from_xyz(0.0, 100.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z),
         ));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -1293,27 +1341,8 @@ mod tests {
         let edge_count = edge_summary.len();
         let edge_hash = snapshot_hash(&edge_summary);
         edge_summary.truncate(12);
+        let visual_hash = snapshot_hash(&snapshot_vehicle_visuals(world));
         let mut query = world.query::<(&Vehicle, &Transform)>();
-        let mut vehicle_visuals: Vec<_> = query
-            .iter(world)
-            .map(|(vehicle, transform)| {
-                let children = vehicle
-                    .visuals
-                    .iter()
-                    .map(|entity| snapshot_vehicle_visual(world, *entity))
-                    .collect::<Vec<_>>()
-                    .join("|");
-                format!(
-                    "{:?}:{:.1}:{:.1}:{:.1}:{children}",
-                    vehicle.edge.0.kind,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z
-                )
-            })
-            .collect();
-        vehicle_visuals.sort();
-        let visual_hash = snapshot_hash(&vehicle_visuals);
         let mut vehicles: Vec<_> = query
             .iter(world)
             .map(|(vehicle, transform)| {
@@ -1331,8 +1360,12 @@ mod tests {
         let vehicle_count = vehicles.len();
         let vehicle_hash = snapshot_hash(&vehicles);
         vehicles.truncate(12);
+        world.insert_resource(TrafficLighting::Night);
+        app.update();
+        let night_visual_hash = snapshot_hash(&snapshot_vehicle_visuals(app.world_mut()));
+        assert_ne!(visual_hash, night_visual_hash, "night visuals must differ");
         let actual = format!(
-            "fixture={fixture_path}\ntraffic_lines={}\nroad_meshes={road_meshes}\nroad_hash={road_hash:016x}\nbuilding_meshes={building_meshes}\nbuilding_hash={building_hash:016x}\nedges={edge_count}\nedge_hash={edge_hash:016x}\nvehicles={vehicle_count}\nvehicle_hash={vehicle_hash:016x}\nvisual_hash={visual_hash:016x}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
+            "fixture={fixture_path}\ntraffic_lines={}\nroad_meshes={road_meshes}\nroad_hash={road_hash:016x}\nbuilding_meshes={building_meshes}\nbuilding_hash={building_hash:016x}\nedges={edge_count}\nedge_hash={edge_hash:016x}\nvehicles={vehicle_count}\nvehicle_hash={vehicle_hash:016x}\nvisual_hash={visual_hash:016x}\nnight_visual_hash={night_visual_hash:016x}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
             tile.traffic_lines.len(),
             edge_summary.join("\n"),
             vehicles.join("\n")

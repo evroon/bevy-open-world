@@ -89,6 +89,11 @@ The screenshot workflows cache public map assets, and the ADS-B workflow also ca
 historical tracks. Cache misses fetch the data again; the caches are not required by the offline
 screenshot regression.
 
+The **Scenario videos** workflow renders 30-second, 1440p videos at 30 fps for the published OSM
+and ADS-B views. Run it from the Actions tab or with
+`gh workflow run scenario-videos.yml --ref <branch>`, then download the named video artifacts from
+the run. Artifacts expire after seven days; rerun the workflow to regenerate them.
+
 This repo contains various crates for open world rendering in Bevy.
 
 > [!IMPORTANT]

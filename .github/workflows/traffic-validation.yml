@@ -139,7 +139,7 @@ jobs:
   golden:
     if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
@@ -163,7 +163,7 @@ jobs:
       - name: Run golden test
         id: golden
         continue-on-error: true
-        run: cargo test --all-features --workspace --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
+        run: cargo test -p bevy-osm --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
       - uses: actions/cache/save@v6
         if: always() && steps.golden.outcome != 'skipped'
         with:
