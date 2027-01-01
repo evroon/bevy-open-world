@@ -1,4 +1,8 @@
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::Instant,
+};
 
 use bevy::{
     prelude::*,
@@ -26,10 +30,11 @@ pub(super) struct VideoCapture {
     phase: Phase,
     initial_rotation: Option<Quat>,
     requested_at: Instant,
+    completed: Arc<AtomicBool>,
 }
 
 impl VideoCapture {
-    pub(super) fn new(directory: PathBuf, seconds: u32) -> Self {
+    pub(super) fn new(directory: PathBuf, seconds: u32, completed: Arc<AtomicBool>) -> Self {
         Self {
             directory,
             frame: 0,
@@ -37,6 +42,7 @@ impl VideoCapture {
             phase: Phase::NotStarted,
             initial_rotation: None,
             requested_at: Instant::now(),
+            completed,
         }
     }
 
@@ -149,6 +155,7 @@ fn save_frame(
     }
     video.frame += 1;
     if video.frame == video.frame_count {
+        video.completed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::Success);
     } else {
         video.phase = Phase::Advance;

@@ -1082,13 +1082,25 @@ mod tests {
             .get::<MeshMaterial3d<StandardMaterial>>(entity)
             .expect("vehicle material")
             .0;
-        let mesh = world.resource::<Assets<Mesh>>().get(mesh_handle).expect("vehicle mesh asset");
-        let material = world.resource::<Assets<StandardMaterial>>()
-            .get(material_handle).expect("vehicle material asset");
-        let local = world.get::<Transform>(entity).expect("vehicle visual transform");
-        let visibility = world.get::<Visibility>(entity).expect("vehicle visual visibility");
+        let mesh = world
+            .resource::<Assets<Mesh>>()
+            .get(mesh_handle)
+            .expect("vehicle mesh asset");
+        let material = world
+            .resource::<Assets<StandardMaterial>>()
+            .get(material_handle)
+            .expect("vehicle material asset");
+        let local = world
+            .get::<Transform>(entity)
+            .expect("vehicle visual transform");
+        let visibility = world
+            .get::<Visibility>(entity)
+            .expect("vehicle visual visibility");
         let color = material.base_color.to_linear();
-        let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("vehicle mesh positions") {
+        let positions = match mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("vehicle mesh positions")
+        {
             bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
             _ => panic!("unexpected vehicle mesh positions"),
         };
@@ -1099,9 +1111,18 @@ mod tests {
             .join(";");
         format!(
             "{visibility:?}:{:.2},{:.2},{:.2}:{:.2},{:.2},{:.2}:{:.3},{:.3},{:.3}:{:.2},{:.2},{:.2}:{vertices}",
-            local.translation.x, local.translation.y, local.translation.z,
-            local.scale.x, local.scale.y, local.scale.z, color.red, color.green, color.blue,
-            material.emissive.red, material.emissive.green, material.emissive.blue,
+            local.translation.x,
+            local.translation.y,
+            local.translation.z,
+            local.scale.x,
+            local.scale.y,
+            local.scale.z,
+            color.red,
+            color.green,
+            color.blue,
+            material.emissive.red,
+            material.emissive.green,
+            material.emissive.blue,
         )
     }
 
@@ -1146,6 +1167,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
+            bevy::transform::TransformPlugin,
             AssetPlugin {
                 file_path: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures")
@@ -1192,7 +1214,7 @@ mod tests {
         app.world_mut().spawn((
             Camera3d::default(),
             Camera::default(),
-            GlobalTransform::from_xyz(0.0, 100.0, 0.0),
+            Transform::from_xyz(0.0, 100.0, 0.0),
         ));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -1275,12 +1297,19 @@ mod tests {
         let mut vehicle_visuals: Vec<_> = query
             .iter(world)
             .map(|(vehicle, transform)| {
-                let children = vehicle.visuals.iter()
+                let children = vehicle
+                    .visuals
+                    .iter()
                     .map(|entity| snapshot_vehicle_visual(world, *entity))
                     .collect::<Vec<_>>()
                     .join("|");
-                format!("{:?}:{:.1}:{:.1}:{:.1}:{children}", vehicle.edge.0.kind,
-                    transform.translation.x, transform.translation.y, transform.translation.z)
+                format!(
+                    "{:?}:{:.1}:{:.1}:{:.1}:{children}",
+                    vehicle.edge.0.kind,
+                    transform.translation.x,
+                    transform.translation.y,
+                    transform.translation.z
+                )
             })
             .collect();
         vehicle_visuals.sort();

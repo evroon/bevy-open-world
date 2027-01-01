@@ -109,9 +109,15 @@ fn main() {
         video_seconds,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
+    let video_completed = Arc::new(AtomicBool::new(false));
+    let video_requested = video_frames.is_some();
     let mut app = App::new();
     if let Some(directory) = video_frames {
-        app.insert_resource(video::VideoCapture::new(directory, video_seconds));
+        app.insert_resource(video::VideoCapture::new(
+            directory,
+            video_seconds,
+            video_completed.clone(),
+        ));
     }
     app.insert_resource(NightMode(night));
     app.insert_resource(TrafficCloseup {
@@ -244,6 +250,10 @@ fn main() {
 
     app.run();
     if failed.load(Ordering::Relaxed) {
+        process::exit(1);
+    }
+    if video_requested && !video_completed.load(Ordering::Relaxed) {
+        eprintln!("Video capture ended before all frames were saved");
         process::exit(1);
     }
 }

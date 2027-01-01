@@ -49,7 +49,7 @@ jobs:
   visual:
     if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
@@ -70,7 +70,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb ffmpeg
           icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
           test -n "$icd_path"
           echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
@@ -99,6 +99,22 @@ jobs:
         run: |
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
             --settle-seconds 3 --output "$RUNNER_TEMP/gibraltar.png"
+          for x in 0 1280; do
+            for y in 0 720; do
+              ffmpeg -v error -i "$RUNNER_TEMP/gibraltar.png" \
+                -vf "crop=1280:720:$x:$y" -frames:v 1 "$RUNNER_TEMP/crop-$x-$y.png"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: traffic-gibraltar
+          path: ${{ runner.temp }}/gibraltar.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: traffic-gibraltar-crops
+          path: ${{ runner.temp }}/crop-*.png
+          if-no-files-found: error
       - name: Smoke-test deterministic video capture
         if: github.ref_name == 'traffic-validation-work'
         env:
@@ -113,12 +129,6 @@ jobs:
             -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/smoke.mp4"
           ffprobe -v error -show_entries stream=width,height,r_frame_rate,nb_frames \
             -of default=noprint_wrappers=1 "$RUNNER_TEMP/smoke.mp4"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: traffic-gibraltar
-          path: ${{ runner.temp }}/gibraltar.png
-          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always() && github.ref_name == 'traffic-validation-work'
         with:
@@ -141,6 +151,7 @@ jobs:
           key: traffic-golden-${{ runner.arch }}-${{ github.run_id }}
           restore-keys: |
             traffic-golden-${{ runner.arch }}-
+            traffic-video-${{ runner.arch }}-
       - uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
