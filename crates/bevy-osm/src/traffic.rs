@@ -199,6 +199,10 @@ struct Vehicle {
     visuals: [Entity; 6],
 }
 
+/// Marks a simulated surface vehicle.
+#[derive(Component)]
+pub struct TrafficVehicle;
+
 fn setup_vehicles(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -321,11 +325,7 @@ fn spawn_vehicles(
             break;
         }
         let edge = graph.edges[&id];
-        if ((edge.start + edge.end) * 0.5)
-            .xz()
-            .distance_squared(focus)
-            > radius_squared
-        {
+        if ((edge.start + edge.end) * 0.5).xz().distance_squared(focus) > radius_squared {
             break;
         }
         let length = edge.start.distance(edge.end);
@@ -352,6 +352,7 @@ fn spawn_vehicles(
         };
         let root = commands
             .spawn((
+                TrafficVehicle,
                 Transform::from_translation(edge.start),
                 Visibility::Inherited,
             ))

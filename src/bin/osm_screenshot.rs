@@ -194,6 +194,7 @@ fn main() {
             })
             .add_plugins((OSMPlugin, EguiPlugin::default()));
             app.add_systems(Startup, spawn_camera)
+                .add_systems(Update, focus_traffic_camera)
                 .add_systems(Last, capture_screenshot);
         }
         Scene::Simple => {
@@ -404,6 +405,35 @@ fn spawn_simple_camera(mut commands: Commands) {
     ));
 }
 
+fn focus_traffic_camera(
+    closeup: Res<TrafficCloseup>,
+    mut focused: Local<bool>,
+    vehicles: Query<&GlobalTransform, With<bevy_osm::traffic::TrafficVehicle>>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+) {
+    if !closeup.0 || *focused {
+        return;
+    }
+    let Some(vehicle) = vehicles
+        .iter()
+        .filter(|transform| transform.translation() != Vec3::ZERO)
+        .min_by(|a, b| {
+            a.translation()
+                .xz()
+                .length_squared()
+                .total_cmp(&b.translation().xz().length_squared())
+        })
+    else {
+        return;
+    };
+    let target = vehicle.translation();
+    for mut camera in &mut cameras {
+        *camera = Transform::from_translation(target + Vec3::new(15.0, 20.0, 25.0))
+            .looking_at(target, Vec3::Y);
+    }
+    *focused = true;
+}
+
 fn spawn_camera(
     mut commands: Commands,
     config: Res<OSMConfig>,
@@ -424,7 +454,7 @@ fn spawn_camera(
         })
     };
     let (target, offset, projection) = if closeup.0 {
-        (Vec3::ZERO, Vec3::new(0.0, 100.0, 100.0), overview(200.0))
+        (Vec3::ZERO, Vec3::new(0.0, 100.0, 100.0), overview(40.0))
     } else {
         match config.location {
             Location::London if history.is_some() => (
