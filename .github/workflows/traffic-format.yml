@@ -56,6 +56,11 @@ jobs:
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/twilight.jpg"
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/gibraltar.jpg"
+      - name: Run offline screenshot regression
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a cargo test --test screenshot
       - uses: actions/upload-artifact@v4
         if: always()
         with:
