@@ -314,11 +314,7 @@ fn spawn_vehicles(
     if count >= MAX_VEHICLES {
         return;
     }
-    let distance = |edge: &Edge| {
-        ((edge.start + edge.end) * 0.5)
-            .xz()
-            .distance_squared(focus)
-    };
+    let distance = |edge: &Edge| ((edge.start + edge.end) * 0.5).xz().distance_squared(focus);
     let mut ids: Vec<_> = graph
         .edges
         .iter()
@@ -556,8 +552,11 @@ fn update_vehicle_visibility(
         let paired = use_paired_lights(vehicle.width, world_per_pixel);
         let geometry = !matches!(lighting, TrafficLighting::Night);
         let lights = !matches!(lighting, TrafficLighting::Day);
-        let camera_side = (camera_transform.translation() - transform.translation())
-            .dot(transform.rotation() * Vec3::Z);
+        let toward_camera = match projection {
+            Projection::Orthographic(_) => camera_transform.rotation() * Vec3::Z,
+            _ => camera_transform.translation() - transform.translation(),
+        };
+        let camera_side = toward_camera.dot(transform.rotation() * Vec3::Z);
         let front = lights && camera_side >= 0.0;
         let back = lights && camera_side <= 0.0;
         let desired = [

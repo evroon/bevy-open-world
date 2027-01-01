@@ -186,6 +186,7 @@ fn main() {
             app.insert_resource(OSMConfig {
                 textured_buildings: true,
                 textured_surfaces: true,
+                buildings_visible: !traffic_closeup,
                 lights_visible: night || location == Location::LondonCityAirport,
                 location,
                 ui_visible: false,
