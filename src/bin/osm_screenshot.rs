@@ -38,6 +38,7 @@ use bevy_osm::{
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
+#[path = "osm_screenshot/video.rs"]
 mod video;
 
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(300);

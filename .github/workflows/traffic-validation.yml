@@ -38,14 +38,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
-          restore-keys: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+          key: traffic-video-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: |
+            traffic-video-${{ runner.arch }}-
       - uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
@@ -61,13 +62,27 @@ jobs:
           echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
       - name: Check documentation access
         run: curl --location --fail --max-time 30 --output /dev/null https://docs.rs/bevy/0.19.0/bevy/pbr/index.html
+      - name: Build screenshot renderer
+        id: build
+        continue-on-error: true
+        run: cargo build --bin osm-screenshot
+      - uses: actions/cache/save@v6
+        if: always() && steps.build.outcome != 'skipped'
+        with:
+          path: |
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: traffic-video-${{ runner.arch }}-${{ github.run_id }}
+      - name: Check build result
+        if: steps.build.outcome != 'success'
+        run: exit 1
       - name: Render Gibraltar
         env:
           WGPU_BACKEND: vulkan
           LIBGL_ALWAYS_SOFTWARE: "1"
           RUST_LOG: bevy_osm::traffic=debug
         run: |
-          cargo build --bin osm-screenshot
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
             --settle-seconds 3 --output "$RUNNER_TEMP/gibraltar.png"
       - name: Smoke-test deterministic video capture
@@ -102,14 +117,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test-src-v2
-          restore-keys: ubuntu-24.04-${{ runner.arch }}-cargo-stable-test
+          key: traffic-golden-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: |
+            traffic-golden-${{ runner.arch }}-
       - uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
@@ -118,4 +134,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - run: cargo test --all-features --workspace --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
+      - name: Run golden test
+        id: golden
+        continue-on-error: true
+        run: cargo test --all-features --workspace --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
+      - uses: actions/cache/save@v6
+        if: always() && steps.golden.outcome != 'skipped'
+        with:
+          path: |
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: traffic-golden-${{ runner.arch }}-${{ github.run_id }}
+      - name: Check golden result
+        if: steps.golden.outcome != 'success'
+        run: exit 1
