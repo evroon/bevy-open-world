@@ -16,7 +16,7 @@
 The OSM screenshot renderer waits for map chunks to load, vector tasks to finish, and building
 meshes to spawn before capturing. Regenerate the images with
 `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.jpg`.
-Use `amsterdam`, `schiphol`, `lax`, `manhattan`, `london-city`, `rio`, `florence`, or `europe` for other
+Use `amsterdam`, `schiphol`, `lax`, `manhattan`, `london-city`, `rio`, `florence`, `gibraltar`, or `europe` for other
 views, and add
 `--night` for nighttime views. Manhattan uses textured daytime buildings; London City Airport uses
 a sunset sky and illuminated airport lights. Elevation tiles are required; the renderer reports
@@ -35,9 +35,9 @@ On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set
 and `VK_ICD_FILENAMES` to the `lvp_icd*.json` file under `/usr/share/vulkan/icd.d`, and run under
 Xvfb.
 
-The ADS-B screenshot workflow renders 2025-12-30 traffic over Schiphol and London. It selects
-whole aircraft tracks using a 40 km and 200 km radius, respectively, around the image center;
-the larger London view covers the airports and holding patterns. The data comes from
+The ADS-B screenshot workflow renders 2025-12-30 traffic over Schiphol, London and Europe. It selects
+whole aircraft tracks using a 40 km, 200 km and 5,000 km radius, respectively, around the image center.
+The data comes from
 [adsb.lol's historical releases](https://github.com/adsblol/globe_history_2025), available under
 the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 To prepare another day using only Python's standard library:
@@ -55,6 +55,8 @@ The filter accepts repeated `--type` and `--icao` options, and `--source staging
 matching aircraft, not just points within the radius. The download can exceed 3 GB.
 `bevy_adsb::history::HistoryPlugin` draws trails on local maps; advance `current_time` and set
 `trail_seconds` for fading, or use `None` to retain the complete history as in the screenshots.
+The `--adsb-csv` option works with any named OSM location; supply a CSV filtered for the area of
+the selected view.
 The screenshots use HDR trail colors with bloom to emphasize overlapping tracks.
 
 This repo contains various crates for open world rendering in Bevy.

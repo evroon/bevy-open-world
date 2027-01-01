@@ -104,12 +104,9 @@ fn main() {
             .flatten()
             .map(|point| point.time)
             .fold(f64::NEG_INFINITY, f64::max);
-        let bounds = if location == Location::London {
+        if location == Location::London {
             app.insert_resource(RootTileRadius(2));
-            Rect::from_center_size(Vec2::ZERO, Vec2::new(300_000.0, 170_000.0))
-        } else {
-            Rect::from_center_size(Vec2::new(-2_000.0, -950.0), Vec2::splat(30_000.0))
-        };
+        }
         app.insert_resource(HistoryDisplay {
             origin: location.get_world_center(),
             units_per_degree: LAT_LON_TO_METERS_CONVERSION,
@@ -121,7 +118,7 @@ fn main() {
                 0.003
             },
             trail_seconds: None,
-            bounds,
+            bounds: Rect::from_center_size(Vec2::ZERO, Vec2::splat(1.0)),
         })
         .insert_resource(tracks)
         .add_plugins(HistoryPlugin);
@@ -200,20 +197,24 @@ fn main() {
 }
 
 fn parse_args() -> Result<Options, String> {
+    parse_args_from(env::args().skip(1))
+}
+
+fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut scene_name = "osm".to_owned();
     let mut location_name = "monaco".to_owned();
     let mut output = None;
     let mut settle_seconds = 1.0_f64;
     let mut night = false;
     let mut adsb_csv = None;
-    let mut args = env::args().skip(1);
+    let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe] \
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe|gibraltar] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
                      [--adsb-csv PATH]"
                 );
@@ -275,14 +276,12 @@ fn parse_args() -> Result<Options, String> {
         "london" => Location::London,
         "rio" => Location::RioDeJaneiro,
         "florence" => Location::Florence,
+        "gibraltar" => Location::Gibraltar,
         "europe" => Location::Europe,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
-    if adsb_csv.is_some()
-        && (!matches!(scene, Scene::Osm)
-            || !matches!(location, Location::Schiphol | Location::London))
-    {
-        return Err("--adsb-csv requires an osm scene at schiphol or london".into());
+    if adsb_csv.is_some() && !matches!(scene, Scene::Osm) {
+        return Err("--adsb-csv requires an osm scene".into());
     }
     let output = output.unwrap_or_else(|| match scene {
         Scene::Osm => {
@@ -391,7 +390,7 @@ fn spawn_camera(
     mut commands: Commands,
     config: Res<OSMConfig>,
     night: Res<NightMode>,
-    history: Option<Res<HistoryDisplay>>,
+    mut history: Option<ResMut<HistoryDisplay>>,
     mut scattering_mediums: ResMut<Assets<ScatteringMedium>>,
 ) {
     let overview = |viewport_height| {
@@ -465,6 +464,7 @@ fn spawn_camera(
                 ..default()
             }),
         ),
+        Location::Gibraltar => gibraltar_view(),
         _ => (
             Vec3::ZERO,
             Vec3::new(0.0, 200.0, 260.0),
@@ -475,6 +475,9 @@ fn spawn_camera(
             }),
         ),
     };
+    if let Some(history) = history.as_deref_mut() {
+        history.bounds = history_view_bounds(target, offset, &projection);
+    }
     let mut camera = commands.spawn((
         Camera3d::default(),
         NoIndirectDrawing,
@@ -522,6 +525,58 @@ fn spawn_camera(
             Transform::from_xyz(-4.0, 7.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y)
         },
     ));
+}
+
+fn history_view_bounds(target: Vec3, offset: Vec3, projection: &Projection) -> Rect {
+    let camera = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
+    let forward = camera.rotation * -Vec3::Z;
+    let right = camera.rotation * Vec3::X;
+    let up = camera.rotation * Vec3::Y;
+    let aspect = 2560.0 / 1440.0;
+    let mut min = camera.translation.xz();
+    let mut max = min;
+    let (near, far, height, perspective) = match projection {
+        Projection::Perspective(p) => (p.near, p.far, (p.fov * 0.5).tan(), true),
+        Projection::Orthographic(p) => {
+            let height = match p.scaling_mode {
+                ScalingMode::FixedVertical { viewport_height } => viewport_height,
+                _ => p.area.height(),
+            };
+            (p.near, p.far, height * 0.5, false)
+        }
+        Projection::Custom(_) => {
+            return Rect::from_center_size(target.xz(), Vec2::splat(offset.length() * 4.0));
+        }
+    };
+    for depth in [near, far] {
+        let half_height = if perspective { height * depth } else { height };
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                let point = (camera.translation
+                    + forward * depth
+                    + right * (x * half_height * aspect)
+                    + up * (y * half_height))
+                    .xz();
+                min = min.min(point);
+                max = max.max(point);
+            }
+        }
+    }
+    Rect::from_corners(min, max)
+}
+
+fn gibraltar_view() -> (Vec3, Vec3, Projection) {
+    let perspective = PerspectiveProjection {
+        far: 100_000.0,
+        ..default()
+    };
+    let horizontal = Vec3::new(2_500.0, 0.0, -3_000.0);
+    let offset = horizontal + Vec3::Y * horizontal.length() * (perspective.fov * 0.5).tan() / 3.0;
+    (
+        Vec3::new(0.0, 240.0 - offset.y, 0.0),
+        offset,
+        Projection::Perspective(perspective),
+    )
 }
 
 fn london_city_view() -> (Vec3, Vec3, Projection) {
@@ -730,5 +785,47 @@ mod tests {
         let horizon = 0.5 - offset.y / horizontal / (2.0 * (perspective.fov * 0.5).tan());
         assert!((horizon - 1.0 / 3.0).abs() < 0.0001);
         assert!(offset.x > 0.0 && offset.z > 0.0);
+    }
+
+    #[test]
+    fn gibraltar_view_includes_horizon() {
+        let (_, offset, projection) = gibraltar_view();
+        let Projection::Perspective(perspective) = projection else {
+            panic!("Gibraltar view must use perspective projection");
+        };
+        let horizon = 0.5 - offset.y / offset.xz().length() / (2.0 * (perspective.fov * 0.5).tan());
+        assert!((horizon - 1.0 / 3.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn history_bounds_follow_view_scale_and_target() {
+        let projection = Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 1_000.0,
+            },
+            ..OrthographicProjection::default_3d()
+        });
+        let bounds = history_view_bounds(
+            Vec3::new(500.0, 0.0, -200.0),
+            Vec3::new(0.0, 1_000.0, 1.0),
+            &projection,
+        );
+        assert!(bounds.contains(Vec2::new(500.0, -200.0)));
+        assert!(bounds.width() >= 1_000.0);
+        assert!(bounds.height() >= 1_000.0);
+    }
+
+    #[test]
+    fn adsb_csv_is_available_for_any_osm_preset() {
+        for location in ["monaco", "europe", "gibraltar"] {
+            let args = ["--location", location, "--adsb-csv", "tracks.csv"]
+                .into_iter()
+                .map(str::to_owned);
+            assert!(parse_args_from(args).is_ok(), "{location}");
+        }
+        let args = ["--scene", "simple", "--adsb-csv", "tracks.csv"]
+            .into_iter()
+            .map(str::to_owned);
+        assert!(parse_args_from(args).is_err());
     }
 }
