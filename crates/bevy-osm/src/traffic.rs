@@ -179,6 +179,14 @@ impl Plugin for TrafficPlugin {
 
 const MAX_VEHICLES: usize = 512;
 const MAX_SEGMENTS: usize = 50_000;
+const TRAFFIC_RANGE: f32 = 15_000.0;
+const BAND_LIMITS: [(f32, usize); 5] = [
+    (500.0, 192),
+    (2_000.0, 96),
+    (5_000.0, 80),
+    (10_000.0, 72),
+    (TRAFFIC_RANGE, 72),
+];
 
 #[derive(Resource)]
 struct VehicleAssets {
@@ -186,7 +194,9 @@ struct VehicleAssets {
     roof: Handle<Mesh>,
     paired_lights: Handle<Mesh>,
     single_light: Handle<Mesh>,
+    marker: Handle<Mesh>,
     colors: Vec<Handle<StandardMaterial>>,
+    marker_colors: Vec<Handle<StandardMaterial>>,
     front: Handle<StandardMaterial>,
     back: Handle<StandardMaterial>,
 }
@@ -198,7 +208,7 @@ struct Vehicle {
     hops: u32,
     width: f32,
     pending_time: f32,
-    visuals: [Entity; 6],
+    visuals: [Entity; 7],
 }
 
 /// Marks a simulated surface vehicle.
@@ -228,23 +238,34 @@ fn setup_vehicles(
     let mut pair = light.clone().translated_by(Vec3::X * -0.36);
     pair.merge(&light.clone().translated_by(Vec3::X * 0.36))
         .expect("matching vehicle light meshes");
-    let colors = [
+    let palette = [
         Color::srgb(0.85, 0.85, 0.82),
         Color::srgb(0.12, 0.12, 0.13),
         Color::srgb(0.45, 0.47, 0.49),
         Color::srgb(0.14, 0.24, 0.42),
         Color::srgb(0.56, 0.07, 0.06),
         Color::srgb(0.86, 0.68, 0.12),
-    ]
-    .into_iter()
-    .map(|base_color| {
-        materials.add(StandardMaterial {
-            base_color,
-            perceptual_roughness: 0.7,
-            ..default()
+    ];
+    let colors = palette
+        .into_iter()
+        .map(|base_color| {
+            materials.add(StandardMaterial {
+                base_color,
+                perceptual_roughness: 0.7,
+                ..default()
+            })
         })
-    })
-    .collect();
+        .collect();
+    let marker_colors = palette
+        .into_iter()
+        .map(|base_color| {
+            materials.add(StandardMaterial {
+                base_color,
+                unlit: true,
+                ..default()
+            })
+        })
+        .collect();
     let front = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         emissive: LinearRgba::rgb(20.0, 20.0, 17.0),
@@ -262,7 +283,9 @@ fn setup_vehicles(
         roof: meshes.add(roof),
         paired_lights: meshes.add(pair),
         single_light: meshes.add(light),
+        marker: meshes.add(Rectangle::new(1.0, 1.0)),
         colors,
+        marker_colors,
         front,
         back,
     });
@@ -290,6 +313,50 @@ fn spawn_on_edge(kind: TrafficKind, length: f32, seed: u32) -> bool {
     seed % 10_000 < ((length / spacing).min(1.0) * 10_000.0) as u32
 }
 
+fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
+    let distance_squared = camera_position.distance_squared(position);
+    BAND_LIMITS
+        .iter()
+        .position(|(limit, _)| distance_squared <= limit * limit)
+}
+
+fn vehicle_candidates(
+    graph: &TrafficGraph,
+    camera_position: Vec3,
+    present: &std::collections::HashSet<EdgeId>,
+    mut band_counts: [usize; BAND_LIMITS.len()],
+) -> Vec<EdgeId> {
+    let mut ids: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|(_, edge)| traffic_band(camera_position, (edge.start + edge.end) * 0.5).is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_unstable_by_key(|id| {
+        (
+            traffic_band(camera_position, (graph.edges[id].start + graph.edges[id].end) * 0.5),
+            edge_seed(*id),
+            *id,
+        )
+    });
+    ids.into_iter()
+        .filter(|id| {
+            let edge = graph.edges[id];
+            let Some(band) = traffic_band(camera_position, (edge.start + edge.end) * 0.5) else {
+                return false;
+            };
+            if band_counts[band] >= BAND_LIMITS[band].1
+                || present.contains(id)
+                || !spawn_on_edge(id.0.kind, edge.start.distance(edge.end), edge_seed(*id))
+            {
+                return false;
+            }
+            band_counts[band] += 1;
+            true
+        })
+        .collect()
+}
+
 fn spawn_vehicles(
     mut commands: Commands,
     graph: Res<TrafficGraph>,
@@ -307,44 +374,34 @@ fn spawn_vehicles(
     let Some((_, camera)) = cameras.iter().find(|(camera, _)| camera.is_active) else {
         return;
     };
-    let (focus, radius) = traffic_focus(camera);
-    let radius_squared = radius * radius;
+    let camera_position = camera.translation();
     let mut present = std::collections::HashSet::new();
     let mut count = 0;
+    let mut band_counts = [0; BAND_LIMITS.len()];
     for (entity, vehicle, transform) in &vehicles {
-        if transform.translation().xz().distance_squared(focus) > radius_squared {
+        let Some(band) = traffic_band(camera_position, transform.translation()) else {
             commands.entity(entity).despawn();
-        } else {
-            present.insert(vehicle.edge);
-            count += 1;
+            continue;
+        };
+        if band_counts[band] >= BAND_LIMITS[band].1 {
+            commands.entity(entity).despawn();
+            continue;
         }
+        present.insert(vehicle.edge);
+        count += 1;
+        band_counts[band] += 1;
     }
     if count >= MAX_VEHICLES {
         return;
     }
-    let distance = |edge: &Edge| ((edge.start + edge.end) * 0.5).xz().distance_squared(focus);
-    let mut ids: Vec<_> = graph
-        .edges
-        .iter()
-        .filter(|(_, edge)| distance(edge) <= radius_squared)
-        .map(|(id, _)| *id)
-        .collect();
-    ids.sort_unstable_by(|a, b| {
-        distance(&graph.edges[a])
-            .total_cmp(&distance(&graph.edges[b]))
-            .then_with(|| edge_seed(*a).cmp(&edge_seed(*b)))
-    });
+    let ids = vehicle_candidates(&graph, camera_position, &present, band_counts);
     let before = count;
     for id in ids {
         if count >= MAX_VEHICLES {
             break;
         }
         let edge = graph.edges[&id];
-        let length = edge.start.distance(edge.end);
         let seed = edge_seed(id);
-        if present.contains(&id) || !spawn_on_edge(id.0.kind, length, seed) {
-            continue;
-        }
         let (width, height, length, color, roof_color) = match id.0.kind {
             TrafficKind::Rail => (3.0, 3.2, 20.0, 0, 2),
             TrafficKind::Ferry => (8.0, 4.0, 25.0, 0, 3),
@@ -429,7 +486,15 @@ fn spawn_vehicles(
             &assets.back,
             -length * 0.5 - 0.05,
         );
-        for child in [body, roof, front_pair, back_pair, front_single, back_single] {
+        let marker = commands
+            .spawn((
+                Mesh3d(assets.marker.clone()),
+                MeshMaterial3d(assets.marker_colors[color].clone()),
+                Transform::from_xyz(0.0, height, 0.0),
+                Visibility::Hidden,
+            ))
+            .id();
+        for child in [body, roof, front_pair, back_pair, front_single, back_single, marker] {
             commands.entity(root).add_child(child);
         }
         commands.entity(root).insert(Vehicle {
@@ -438,29 +503,17 @@ fn spawn_vehicles(
             hops: 0,
             width,
             pending_time: 0.0,
-            visuals: [body, roof, front_pair, back_pair, front_single, back_single],
+            visuals: [body, roof, front_pair, back_pair, front_single, back_single, marker],
         });
         present.insert(id);
         count += 1;
     }
     debug!(
-        "Traffic graph: {} edges; {} vehicles ({} added), focus {focus:?}, radius {radius:.0}m",
+        "Traffic graph: {} edges; {} vehicles ({} added), camera {camera_position:?}",
         graph.edges.len(),
         count,
         count - before,
     );
-}
-
-fn traffic_focus(camera: &GlobalTransform) -> (Vec2, f32) {
-    let position = camera.translation();
-    let forward = camera.rotation() * -Vec3::Z;
-    let distance = if forward.y < -0.001 {
-        (-position.y / forward.y).max(0.0)
-    } else {
-        0.0
-    };
-    let center = position + forward * distance;
-    (center.xz(), (position.y.abs() * 3.0).max(500.0))
 }
 
 fn move_vehicles(
@@ -549,6 +602,7 @@ fn update_vehicle_visibility(
         return;
     }
     for (vehicle, transform) in &vehicles {
+        let in_range = traffic_band(camera_transform.translation(), transform.translation()).is_some();
         let depth = (transform.translation() - camera_transform.translation())
             .dot(camera_transform.rotation() * -Vec3::Z)
             .max(0.0);
@@ -558,23 +612,13 @@ fn update_vehicle_visibility(
             Projection::Custom(_) => continue,
         };
         let paired = use_paired_lights(vehicle.width, world_per_pixel);
-        let geometry = !matches!(lighting, TrafficLighting::Night);
-        let lights = !matches!(lighting, TrafficLighting::Day);
+        let marker = vehicle.width < world_per_pixel * 2.0;
         let toward_camera = match projection {
             Projection::Orthographic(_) => camera_transform.rotation() * Vec3::Z,
             _ => camera_transform.translation() - transform.translation(),
         };
         let camera_side = toward_camera.dot(transform.rotation() * Vec3::Z);
-        let front = lights && camera_side >= 0.0;
-        let back = lights && camera_side <= 0.0;
-        let desired = [
-            geometry,
-            geometry,
-            front && paired,
-            back && paired,
-            front && !paired,
-            back && !paired,
-        ];
+        let desired = vehicle_visuals(lighting, paired, marker, camera_side, in_range);
         for (entity, show) in vehicle.visuals.into_iter().zip(desired) {
             if let Ok(mut value) = visibility.get_mut(entity) {
                 let new = if show {
@@ -587,15 +631,42 @@ fn update_vehicle_visibility(
                 }
             }
         }
-        if lights && !paired {
-            for entity in &vehicle.visuals[4..] {
-                if let Ok(mut transform) = light_transforms.get_mut(*entity) {
-                    transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
-                    transform.scale.y = (world_per_pixel * 8.34).max(1.0);
+        if in_range && !matches!(lighting, TrafficLighting::Day) && !paired {
+            for entity in &vehicle.visuals[4..6] {
+                if let Ok(mut light_transform) = light_transforms.get_mut(*entity) {
+                    light_transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
+                    light_transform.scale.y = (world_per_pixel * 8.34).max(1.0);
+                    light_transform.rotation = transform.rotation().inverse() * camera_transform.rotation();
                 }
             }
         }
+        if marker && let Ok(mut marker_transform) = light_transforms.get_mut(vehicle.visuals[6]) {
+            marker_transform.scale = Vec3::splat(world_per_pixel * 3.0);
+            marker_transform.rotation = transform.rotation().inverse() * camera_transform.rotation();
+        }
     }
+}
+
+fn vehicle_visuals(
+    lighting: TrafficLighting,
+    paired: bool,
+    marker: bool,
+    camera_side: f32,
+    in_range: bool,
+) -> [bool; 7] {
+    let geometry = in_range && !matches!(lighting, TrafficLighting::Night) && !marker;
+    let lights = in_range && !matches!(lighting, TrafficLighting::Day);
+    let front = lights && camera_side >= 0.0;
+    let back = lights && camera_side <= 0.0;
+    [
+        geometry,
+        geometry,
+        front && paired,
+        back && paired,
+        front && !paired,
+        back && !paired,
+        in_range && !matches!(lighting, TrafficLighting::Night) && marker,
+    ]
 }
 
 fn traffic_lighting(elevation: f32, illuminance: f32) -> TrafficLighting {
@@ -904,13 +975,42 @@ mod tests {
     }
 
     #[test]
-    fn traffic_focus_tracks_the_ground_in_front_of_the_camera() {
-        let camera = GlobalTransform::from(
-            Transform::from_xyz(0.0, 100.0, 100.0).looking_at(Vec3::ZERO, Vec3::Y),
-        );
-        let (focus, radius) = traffic_focus(&camera);
-        assert!(focus.length() < 0.001);
-        assert_eq!(radius, 500.0);
+    fn traffic_range_is_measured_from_the_camera_in_three_dimensions() {
+        let camera = Vec3::new(100.0, 1000.0, 0.0);
+        assert_eq!(traffic_band(camera, camera + Vec3::X * 14_999.0), Some(4));
+        assert_eq!(traffic_band(camera, camera + Vec3::X * 15_000.0), Some(4));
+        assert_eq!(traffic_band(camera, camera + Vec3::X * 15_001.0), None);
+        assert_eq!(traffic_band(camera, camera + Vec3::Y * 15_001.0), None);
+        assert_eq!(BAND_LIMITS.iter().map(|(_, limit)| limit).sum::<usize>(), MAX_VEHICLES);
+    }
+
+    #[test]
+    fn distant_edges_receive_vehicle_slots_even_when_nearby_roads_are_busy() {
+        let mut graph = TrafficGraph::default();
+        let mut distant = None;
+        let mut outside = None;
+        for i in 0..300 {
+            let center = Vec3::new(i as f32, 0.0, 0.0);
+            let start = center - Vec3::Z * 40.0;
+            let end = center + Vec3::Z * 40.0;
+            let id = EdgeId(Node::new(start, 0, TrafficKind::Road), Node::new(end, 0, TrafficKind::Road));
+            graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
+        }
+        for distance in [14_999.0, 15_001.0] {
+            let start = Vec3::new(distance, 0.0, -40.0);
+            let end = Vec3::new(distance, 0.0, 40.0);
+            let id = EdgeId(Node::new(start, 0, TrafficKind::Road), Node::new(end, 0, TrafficKind::Road));
+            graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
+            if distance < TRAFFIC_RANGE {
+                distant = Some(id);
+            } else {
+                outside = Some(id);
+            }
+        }
+        let candidates = vehicle_candidates(&graph, Vec3::ZERO, &default(), [0; BAND_LIMITS.len()]);
+        assert!(candidates.contains(&distant.unwrap()));
+        assert!(!candidates.contains(&outside.unwrap()));
+        assert!(candidates.len() <= BAND_LIMITS[0].1 + 1);
     }
 
     #[test]
@@ -992,6 +1092,21 @@ mod tests {
     }
 
     #[test]
+    fn distant_day_markers_and_night_lights_respect_the_range() {
+        assert_eq!(
+            vehicle_visuals(TrafficLighting::Day, false, true, 1.0, true),
+            [false, false, false, false, false, false, true]
+        );
+        assert_eq!(
+            vehicle_visuals(TrafficLighting::Night, false, true, -1.0, true),
+            [false, false, false, false, false, true, false]
+        );
+        for lighting in [TrafficLighting::Day, TrafficLighting::Night] {
+            assert_eq!(vehicle_visuals(lighting, false, true, 1.0, false), [false; 7]);
+        }
+    }
+
+    #[test]
     fn movement_follows_directed_edges_and_speed() {
         let a = Node::new(Vec3::ZERO, 0, TrafficKind::Road);
         let b = Node::new(Vec3::X * 100.0, 0, TrafficKind::Road);
@@ -1022,7 +1137,7 @@ mod tests {
             hops: 0,
             width: 2.0,
             pending_time: 0.0,
-            visuals: [Entity::PLACEHOLDER; 6],
+            visuals: [Entity::PLACEHOLDER; 7],
         };
         assert!(advance_vehicle(&mut vehicle, &graph, 12.0));
         assert_eq!(vehicle.edge, second.id);

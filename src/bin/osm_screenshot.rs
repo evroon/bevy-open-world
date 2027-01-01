@@ -484,7 +484,9 @@ fn focus_traffic_camera(
     };
     let target = vehicle.translation();
     for mut camera in &mut cameras {
-        let offset = if closeup.showcase {
+        let offset = if closeup.far {
+            Vec3::new(0.0, 14_900.0, 100.0)
+        } else if closeup.showcase {
             Vec3::new(15.0, 120.0, 35.0)
         } else {
             Vec3::new(15.0, 100.0, 75.0)
@@ -521,7 +523,7 @@ fn spawn_camera(
             Vec3::ZERO,
             Vec3::new(0.0, 100.0, 100.0),
             overview(if closeup.far {
-                1_100.0
+                2_000.0
             } else if closeup.showcase {
                 70.0
             } else {

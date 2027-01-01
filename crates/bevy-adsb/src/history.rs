@@ -308,6 +308,6 @@ mod tests {
             bounds: Rect::default(),
         };
 
-        assert_eq!(position(&point, &display).y, 304.8);
+        assert!((position(&point, &display).y - 304.8).abs() < 0.001);
     }
 }
