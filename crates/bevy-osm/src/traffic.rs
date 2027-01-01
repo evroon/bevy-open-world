@@ -336,11 +336,13 @@ fn vehicle_candidates(
         let edge = graph.edges[id];
         let midpoint = (edge.start + edge.end) * 0.5;
         let visible = view.is_some_and(|(camera, transform)| {
-            camera.world_to_viewport(transform, midpoint).is_ok_and(|point| {
-                camera.logical_viewport_size().is_some_and(|size| {
-                    point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
+            camera
+                .world_to_viewport(transform, midpoint)
+                .is_ok_and(|point| {
+                    camera.logical_viewport_size().is_some_and(|size| {
+                        point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
+                    })
                 })
-            })
         });
         (
             !visible,
@@ -366,7 +368,9 @@ fn vehicle_candidates(
             };
             if band_counts[band] >= BAND_LIMITS[band].1
                 || present.get(&id).is_some_and(|positions| {
-                    positions.iter().any(|other| (other - progress).abs() * length < spacing * 0.5)
+                    positions
+                        .iter()
+                        .any(|other| (other - progress).abs() * length < spacing * 0.5)
                 })
             {
                 continue;
@@ -392,7 +396,8 @@ fn spawn_vehicles(
         return;
     }
     *elapsed = 0.0;
-    let Some((camera, camera_transform)) = cameras.iter().find(|(camera, _)| camera.is_active) else {
+    let Some((camera, camera_transform)) = cameras.iter().find(|(camera, _)| camera.is_active)
+    else {
         return;
     };
     let camera_position = camera_transform.translation();
@@ -408,14 +413,23 @@ fn spawn_vehicles(
             commands.entity(entity).despawn();
             continue;
         }
-        present.entry(vehicle.edge).or_default().push(vehicle.progress);
+        present
+            .entry(vehicle.edge)
+            .or_default()
+            .push(vehicle.progress);
         count += 1;
         band_counts[band] += 1;
     }
     if count >= MAX_VEHICLES {
         return;
     }
-    let ids = vehicle_candidates(&graph, camera_position, Some((camera, camera_transform)), &present, band_counts);
+    let ids = vehicle_candidates(
+        &graph,
+        camera_position,
+        Some((camera, camera_transform)),
+        &present,
+        band_counts,
+    );
     let before = count;
     for (id, progress) in ids {
         if count >= MAX_VEHICLES {
@@ -926,6 +940,10 @@ fn parse_speed_kmh(value: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{
+        asset::RenderAssetUsages,
+        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    };
     use lyon::math::point;
 
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
@@ -944,6 +962,108 @@ mod tests {
             &OMTLayer::Transportation,
             &[point(0.0, 0.0), point(0.1, 0.0)],
         )
+    }
+
+    #[test]
+    fn parsed_scene_and_spawned_traffic_match_golden() {
+        let fixtures: [&[u8]; 4] = [
+            include_bytes!("../../../assets/osm/169.pbf"),
+            include_bytes!("../../../assets/osm/1349.pbf"),
+            include_bytes!("../../../assets/osm/2700.pbf"),
+            include_bytes!("../../../assets/osm/3212.pbf"),
+        ];
+        let tile = fixtures
+            .into_iter()
+            .map(|data| crate::vector::parse_pbf(data.to_vec()).expect("fixture must parse"))
+            .max_by_key(|tile| tile.traffic_lines.len())
+            .expect("fixture set must not be empty");
+        assert!(!tile.traffic_lines.is_empty(), "fixture must contain traffic routes");
+        let heightmap = Image::new_fill(
+            Extent3d {
+                width: 512,
+                height: 512,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[128, 0, 0, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let chunk = Chunk {
+            x: 0,
+            y: 0,
+            z: 14,
+            elevation_zoom: 12,
+            elevation: default(),
+            raster: default(),
+            vector: default(),
+        };
+        let mut road_meshes = 0;
+        let mut road_vertices = 0;
+        for (tags, layer, points) in &tile.instructions {
+            if *layer != OMTLayer::Transportation {
+                continue;
+            }
+            for instruction in crate::theme::get_way_build_instruction_openfreemap_for_chunk(
+                tags.clone(),
+                layer.clone(),
+                points.clone(),
+                &heightmap,
+                &chunk,
+            ) {
+                if let crate::mesh::BuildInstruction::Stroke(stroke) = instruction
+                    && stroke.polygon.len() >= 2
+                {
+                    let mesh = crate::mesh::spawn_stroke_mesh(stroke.polygon.clone(), stroke);
+                    road_meshes += 1;
+                    road_vertices += mesh.count_vertices();
+                }
+            }
+        }
+        let edges = tile_edges(
+            &chunk,
+            Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0)),
+            &heightmap,
+            &tile.traffic_lines,
+            &tile.ground,
+        );
+        let traffic_tile = TrafficTile { z: 14, x: 0, y: 0, edges };
+        let mut graph = TrafficGraph::default();
+        graph.rebuild(std::iter::once(&traffic_tile));
+        assert!(!graph.edges.is_empty(), "fixture must generate route edges");
+        let mut edge_summary: Vec<_> = graph.edges.values().map(|edge| {
+            format!("{:?}:{}:{}:{}:{}:{:.2}", edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed)
+        }).collect();
+        edge_summary.sort();
+        let edge_count = edge_summary.len();
+        edge_summary.truncate(12);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(graph)
+            .add_systems(Startup, setup_vehicles)
+            .add_systems(Update, spawn_vehicles);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            GlobalTransform::from_xyz(0.0, 100.0, 0.0),
+        ));
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&Vehicle, &Transform)>();
+        let mut vehicles: Vec<_> = query.iter(world).map(|(vehicle, transform)| {
+            format!("{:?}:{:.1}:{:.1}:{:.1}", vehicle.edge.0.kind, transform.translation.x, transform.translation.y, transform.translation.z)
+        }).collect();
+        assert!(!vehicles.is_empty(), "fixture must spawn vehicles");
+        vehicles.sort();
+        let vehicle_count = vehicles.len();
+        vehicles.truncate(12);
+        let actual = format!(
+            "traffic_lines={}\nroad_meshes={road_meshes}\nroad_vertices={road_vertices}\nedges={edge_count}\nvehicles={vehicle_count}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
+            tile.traffic_lines.len(), edge_summary.join("\n"), vehicles.join("\n")
+        );
+        assert_eq!(actual, include_str!("../tests/scene.golden"), "OSM scene golden mismatch");
     }
 
     #[test]
@@ -994,13 +1114,27 @@ mod tests {
             Node::new(end, 0, TrafficKind::Road),
         );
         let mut graph = TrafficGraph::default();
-        graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
-        let candidates = vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        graph.edges.insert(
+            id,
+            Edge {
+                id,
+                start,
+                end,
+                speed: 10.0,
+                airport: false,
+            },
+        );
+        let candidates =
+            vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
         assert_eq!(candidates.len(), 4);
         let existing = HashMap::from([(id, vec![candidates[1].1])]);
         let remaining = vehicle_candidates(&graph, Vec3::ZERO, None, &existing, [1, 0, 0, 0, 0]);
         assert_eq!(remaining.len(), 3);
-        assert!(remaining.iter().all(|(_, progress)| *progress != candidates[1].1));
+        assert!(
+            remaining
+                .iter()
+                .all(|(_, progress)| *progress != candidates[1].1)
+        );
     }
 
     #[test]
@@ -1083,7 +1217,8 @@ mod tests {
                 outside = Some(id);
             }
         }
-        let candidates = vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        let candidates =
+            vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
         assert!(candidates.iter().any(|(id, _)| *id == distant.unwrap()));
         assert!(!candidates.iter().any(|(id, _)| *id == outside.unwrap()));
         assert!(candidates.len() <= BAND_LIMITS[0].1 + 3);
