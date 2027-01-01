@@ -544,6 +544,7 @@ fn spawn_vehicles(
                 MeshMaterial3d(assets.colors[color].clone()),
                 Transform::from_xyz(0.0, height * 0.5, 0.0)
                     .with_scale(Vec3::new(width, height, length)),
+                Visibility::Inherited,
             ))
             .id();
         let roof = commands
@@ -555,6 +556,7 @@ fn spawn_vehicles(
                     height * 0.5,
                     length * 0.5,
                 )),
+                Visibility::Inherited,
             ))
             .id();
         let light = |commands: &mut Commands,
