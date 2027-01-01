@@ -479,7 +479,7 @@ fn spawn_camera(
         (
             Vec3::ZERO,
             Vec3::new(0.0, 100.0, 100.0),
-            overview(if closeup.far { 4_000.0 } else { 40.0 }),
+            overview(if closeup.far { 1_100.0 } else { 40.0 }),
         )
     } else {
         match config.location {
