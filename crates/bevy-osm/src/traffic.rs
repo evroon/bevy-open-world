@@ -273,11 +273,7 @@ fn edge_seed(id: EdgeId) -> u32 {
 }
 
 fn segment_id(id: EdgeId) -> EdgeId {
-    if id.0 <= id.1 {
-        id
-    } else {
-        EdgeId(id.1, id.0)
-    }
+    if id.0 <= id.1 { id } else { EdgeId(id.1, id.0) }
 }
 
 fn spawn_vehicles(
@@ -881,10 +877,7 @@ mod tests {
                 airport: false,
             });
         }
-        let tile = TrafficTile {
-            edges,
-            ..default()
-        };
+        let tile = TrafficTile { edges, ..default() };
         let mut graph = TrafficGraph::default();
         graph.rebuild(std::iter::once(&tile));
         assert_eq!(graph.edges.len(), MAX_SEGMENTS * 2);
