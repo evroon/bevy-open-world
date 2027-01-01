@@ -22,6 +22,7 @@ use crate::{
     schema::layer::OMTLayer,
     tag::Tag,
     theme::get_way_build_instruction_openfreemap_for_chunk,
+    traffic::{clip_segment, traffic_line},
     water::MapWaterMaterial,
 };
 use bevy::{
@@ -236,6 +237,29 @@ fn remap_to_chunk(polygon: &mut [Point], chunk: &Chunk) {
     }
 }
 
+fn overzoom_traffic_strokes(points: &[Point], chunk: &Chunk) -> Vec<Vec<Point>> {
+    let mut points = points.to_vec();
+    remap_to_chunk(&mut points, chunk);
+    let mut strokes: Vec<Vec<Point>> = Vec::new();
+    for pair in points.windows(2) {
+        let start = Vec2::new(pair[0].x, pair[0].y);
+        let end = Vec2::new(pair[1].x, pair[1].y);
+        let Some((start, end)) = clip_segment(start, end) else {
+            continue;
+        };
+        let start = Point::new(start.x, start.y);
+        let end = Point::new(end.x, end.y);
+        if let Some(stroke) = strokes.last_mut()
+            && stroke.last() == Some(&start)
+        {
+            stroke.push(end);
+        } else {
+            strokes.push(vec![start, end]);
+        }
+    }
+    strokes
+}
+
 fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
     width * (1 << zoom.saturating_sub(MAX_VECTOR_TILE_ZOOM)) as f32
 }
@@ -374,24 +398,33 @@ pub fn load_chunk(
             if textured_surfaces && *layer == OMTLayer::Transportation && is_underground(tags) {
                 continue;
             }
-            let mut polygon = source_polygon.clone();
-            if !overzoom_polygon(&mut polygon, &vector_chunk) {
-                continue;
-            }
-            let extra = textured_surfaces
-                .then(|| extra_textured_stroke(tags, layer, &polygon))
-                .flatten();
-            let instructions = if let Some(extra) = extra {
-                vec![extra]
+            let polygons = if vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM
+                && traffic_line(tags, layer, source_polygon).is_some()
+            {
+                overzoom_traffic_strokes(source_polygon, &vector_chunk)
             } else {
-                get_way_build_instruction_openfreemap_for_chunk(
-                    tags.clone(),
-                    layer.clone(),
-                    polygon,
-                    &heightmap,
-                    &vector_chunk,
-                )
+                let mut polygon = source_polygon.clone();
+                if !overzoom_polygon(&mut polygon, &vector_chunk) {
+                    continue;
+                }
+                vec![polygon]
             };
+            let instructions = polygons.into_iter().flat_map(|polygon| {
+                let extra = textured_surfaces
+                    .then(|| extra_textured_stroke(tags, layer, &polygon))
+                    .flatten();
+                if let Some(extra) = extra {
+                    vec![extra]
+                } else {
+                    get_way_build_instruction_openfreemap_for_chunk(
+                        tags.clone(),
+                        layer.clone(),
+                        polygon,
+                        &heightmap,
+                        &vector_chunk,
+                    )
+                }
+            });
             for a in instructions {
                 match a {
                     BuildInstruction::Light(_) => {}
@@ -737,6 +770,32 @@ pub fn handle_vector_tasks(
 #[cfg(test)]
 mod material_tests {
     use super::*;
+    use lyon::math::point;
+
+    #[test]
+    fn overzoom_traffic_strokes_cover_each_crossed_child() {
+        let mut chunk = Chunk {
+            x: 2,
+            y: 2,
+            z: 15,
+            elevation_zoom: 12,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+        let line = [point(-0.25, -0.25), point(0.25, -0.25)];
+        assert_eq!(
+            overzoom_traffic_strokes(&line, &chunk),
+            [vec![point(0.0, 0.0), point(0.5, 0.0)]]
+        );
+        chunk.x += 1;
+        assert_eq!(
+            overzoom_traffic_strokes(&line, &chunk),
+            [vec![point(-0.5, 0.0), point(0.0, 0.0)]]
+        );
+        chunk.y += 1;
+        assert!(overzoom_traffic_strokes(&line, &chunk).is_empty());
+    }
 
     #[test]
     fn building_tint_is_stable_and_skips_explicit_colour() {

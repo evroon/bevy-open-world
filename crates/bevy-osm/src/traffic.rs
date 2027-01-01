@@ -868,7 +868,7 @@ impl TrafficGraph {
 }
 
 // Clip buffered or overzoomed vector lines to the chunk that owns them.
-fn clip_segment(start: Vec2, end: Vec2) -> Option<(Vec2, Vec2)> {
+pub(crate) fn clip_segment(start: Vec2, end: Vec2) -> Option<(Vec2, Vec2)> {
     let delta = end - start;
     let mut lower: f32 = 0.0;
     let mut upper: f32 = 1.0;
