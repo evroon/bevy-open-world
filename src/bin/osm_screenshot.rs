@@ -739,11 +739,14 @@ fn capture_screenshot(
     materials: Res<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     history: Option<Res<HistoryDisplay>>,
-    closeup: Res<TrafficCloseup>,
-    traffic_cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    traffic: Query<(&GlobalTransform, &Children), With<bevy_osm::traffic::TrafficVehicle>>,
-    traffic_parts: Query<(&GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility)>,
+    traffic_info: (
+        Res<TrafficCloseup>,
+        Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+        Query<(&GlobalTransform, &Children), With<bevy_osm::traffic::TrafficVehicle>>,
+        Query<(&GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility)>,
+    ),
 ) {
+    let (closeup, traffic_cameras, traffic, traffic_parts) = traffic_info;
     options.elapsed += time.delta();
 
     if options.requested {
