@@ -1749,7 +1749,16 @@ mod tests {
             vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
         assert!(candidates.iter().any(|(id, _)| *id == distant.unwrap()));
         assert!(!candidates.iter().any(|(id, _)| *id == outside.unwrap()));
-        assert!(candidates.len() <= BAND_LIMITS[0].1 + 3);
+        assert!(
+            candidates
+                .iter()
+                .filter(|(id, progress)| {
+                    traffic_band(Vec3::ZERO, vehicle_position(&graph.edges[id], *progress))
+                        == Some(0)
+                })
+                .count()
+                <= BAND_LIMITS[0].1
+        );
     }
 
     #[test]
