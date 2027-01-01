@@ -29,6 +29,7 @@ It also simulates surface traffic on mapped roads, railways and ferry routes. Ve
 one-way restrictions and class-based speeds; roads without a direction tag are treated as two-way.
 Airport service traffic appears where airport areas and suitable service roads are mapped. Vehicle
 geometry is hidden at night, while emissive front and rear lights use distance-dependent detail.
+Rendered traffic roads have a minimum width so opposing vehicles remain on the road surface.
 Traffic is shown within 15 km of the camera wherever mapped routes are loaded. Distant daytime
 vehicles use small colored markers; distant nighttime vehicles use single lights. The simulation
 distributes a bounded number of vehicles across distance bands and favors visible routes as the

@@ -278,7 +278,16 @@ fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
 }
 
 fn traffic_road_width(width: f32, chunk: &Chunk) -> f32 {
-    overzoom_stroke_width(width, chunk.z as u8).max(5.5 / chunk.get_size_in_meters().min_element())
+    let width = overzoom_stroke_width(width, chunk.z as u8);
+    let size = chunk.get_size_in_meters().min_element();
+    if !size.is_finite() || size <= 0.0 {
+        warn!(
+            "Cannot determine traffic road width for chunk ({}, {}, {})",
+            chunk.z, chunk.x, chunk.y
+        );
+        return width;
+    }
+    width.max(5.5 / size)
 }
 
 fn is_underground(tags: &[Tag]) -> bool {
@@ -416,7 +425,9 @@ pub fn load_chunk(
                 continue;
             }
             let route = traffic_line(tags, layer, source_polygon);
-            let road_traffic = route.as_ref().is_some_and(|line| line.kind == TrafficKind::Road);
+            let road_traffic = route
+                .as_ref()
+                .is_some_and(|line| line.kind == TrafficKind::Road);
             let clipped_traffic = vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM && route.is_some();
             let polygons = if clipped_traffic {
                 overzoom_traffic_strokes(source_polygon, &vector_chunk)

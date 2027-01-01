@@ -1,7 +1,7 @@
 fixture=scene.pbf
 traffic_lines=5
-road_meshes=3
-road_hash=11da3786ff7f239a
+road_meshes=4
+road_hash=586a931496b8741b
 building_meshes=1
 building_hash=fe0d648339a8f5c2
 edges=9
