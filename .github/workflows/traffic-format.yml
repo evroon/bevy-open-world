@@ -5,6 +5,7 @@ on:
     branches: [automatic-engine]
     paths:
       - crates/bevy-osm/src/traffic.rs
+      - src/bin/osm_screenshot.rs
       - .github/workflows/traffic-format.yml
 
 permissions:

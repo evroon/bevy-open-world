@@ -407,21 +407,25 @@ fn spawn_simple_camera(mut commands: Commands) {
 
 fn focus_traffic_camera(
     closeup: Res<TrafficCloseup>,
-    mut focused: Local<bool>,
-    vehicles: Query<&GlobalTransform, With<bevy_osm::traffic::TrafficVehicle>>,
+    mut focused: Local<Option<Entity>>,
+    vehicles: Query<(Entity, &GlobalTransform), With<bevy_osm::traffic::TrafficVehicle>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
-    if !closeup.0 || *focused {
+    if !closeup.0 {
         return;
     }
-    let Some(vehicle) = vehicles
-        .iter()
-        .filter(|transform| transform.translation() != Vec3::ZERO)
-        .min_by(|a, b| {
-            a.translation()
-                .xz()
-                .length_squared()
-                .total_cmp(&b.translation().xz().length_squared())
+    let Some((entity, vehicle)) = focused
+        .and_then(|entity| vehicles.get(entity).ok())
+        .or_else(|| {
+            vehicles
+                .iter()
+                .filter(|(_, transform)| transform.translation() != Vec3::ZERO)
+                .min_by(|(_, a), (_, b)| {
+                    a.translation()
+                        .xz()
+                        .length_squared()
+                        .total_cmp(&b.translation().xz().length_squared())
+                })
         })
     else {
         return;
@@ -431,7 +435,7 @@ fn focus_traffic_camera(
         *camera = Transform::from_translation(target + Vec3::new(15.0, 20.0, 25.0))
             .looking_at(target, Vec3::Y);
     }
-    *focused = true;
+    *focused = Some(entity);
 }
 
 fn spawn_camera(
