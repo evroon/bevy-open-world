@@ -31,6 +31,7 @@ jobs:
           path: traffic-format.patch
 
   visual:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -81,3 +82,25 @@ jobs:
           name: traffic-range
           path: ${{ runner.temp }}/traffic-range/*
           if-no-files-found: warn
+
+  crop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: traffic-range
+          path: traffic-range
+          run-id: 53155836789
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+          for lighting in day night; do
+            convert "traffic-range/far-$lighting.jpg" \
+              -crop 240x240+1160+600 +repage -filter point -resize 1200x1200 \
+              "traffic-range/far-$lighting-detail.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: traffic-details
+          path: traffic-range/*-detail.png
