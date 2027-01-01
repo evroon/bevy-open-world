@@ -480,6 +480,7 @@ fn focus_traffic_camera(
         })
     else {
         closeup.focused = false;
+        time.unpause();
         return;
     };
     let target = vehicle.translation();
@@ -800,6 +801,7 @@ fn capture_screenshot(
         && pending_chunks.is_empty()
         && (!closeup.enabled || closeup.focused)
         && (history.is_some()
+            || closeup.far
             || config.location == Location::Europe
             || !building_meshes.is_empty());
     if ready {

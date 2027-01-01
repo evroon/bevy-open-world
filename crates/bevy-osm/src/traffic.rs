@@ -334,7 +334,10 @@ fn vehicle_candidates(
         .collect();
     ids.sort_unstable_by_key(|id| {
         (
-            traffic_band(camera_position, (graph.edges[id].start + graph.edges[id].end) * 0.5),
+            traffic_band(
+                camera_position,
+                (graph.edges[id].start + graph.edges[id].end) * 0.5,
+            ),
             edge_seed(*id),
             *id,
         )
@@ -494,7 +497,15 @@ fn spawn_vehicles(
                 Visibility::Hidden,
             ))
             .id();
-        for child in [body, roof, front_pair, back_pair, front_single, back_single, marker] {
+        for child in [
+            body,
+            roof,
+            front_pair,
+            back_pair,
+            front_single,
+            back_single,
+            marker,
+        ] {
             commands.entity(root).add_child(child);
         }
         commands.entity(root).insert(Vehicle {
@@ -503,7 +514,15 @@ fn spawn_vehicles(
             hops: 0,
             width,
             pending_time: 0.0,
-            visuals: [body, roof, front_pair, back_pair, front_single, back_single, marker],
+            visuals: [
+                body,
+                roof,
+                front_pair,
+                back_pair,
+                front_single,
+                back_single,
+                marker,
+            ],
         });
         present.insert(id);
         count += 1;
@@ -602,7 +621,8 @@ fn update_vehicle_visibility(
         return;
     }
     for (vehicle, transform) in &vehicles {
-        let in_range = traffic_band(camera_transform.translation(), transform.translation()).is_some();
+        let in_range =
+            traffic_band(camera_transform.translation(), transform.translation()).is_some();
         let depth = (transform.translation() - camera_transform.translation())
             .dot(camera_transform.rotation() * -Vec3::Z)
             .max(0.0);
@@ -636,13 +656,15 @@ fn update_vehicle_visibility(
                 if let Ok(mut light_transform) = light_transforms.get_mut(*entity) {
                     light_transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
                     light_transform.scale.y = (world_per_pixel * 8.34).max(1.0);
-                    light_transform.rotation = transform.rotation().inverse() * camera_transform.rotation();
+                    light_transform.rotation =
+                        transform.rotation().inverse() * camera_transform.rotation();
                 }
             }
         }
         if marker && let Ok(mut marker_transform) = light_transforms.get_mut(vehicle.visuals[6]) {
             marker_transform.scale = Vec3::splat(world_per_pixel * 3.0);
-            marker_transform.rotation = transform.rotation().inverse() * camera_transform.rotation();
+            marker_transform.rotation =
+                transform.rotation().inverse() * camera_transform.rotation();
         }
     }
 }
@@ -981,7 +1003,10 @@ mod tests {
         assert_eq!(traffic_band(camera, camera + Vec3::X * 15_000.0), Some(4));
         assert_eq!(traffic_band(camera, camera + Vec3::X * 15_001.0), None);
         assert_eq!(traffic_band(camera, camera + Vec3::Y * 15_001.0), None);
-        assert_eq!(BAND_LIMITS.iter().map(|(_, limit)| limit).sum::<usize>(), MAX_VEHICLES);
+        assert_eq!(
+            BAND_LIMITS.iter().map(|(_, limit)| limit).sum::<usize>(),
+            MAX_VEHICLES
+        );
     }
 
     #[test]
@@ -993,14 +1018,38 @@ mod tests {
             let center = Vec3::new(i as f32, 0.0, 0.0);
             let start = center - Vec3::Z * 40.0;
             let end = center + Vec3::Z * 40.0;
-            let id = EdgeId(Node::new(start, 0, TrafficKind::Road), Node::new(end, 0, TrafficKind::Road));
-            graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
+            let id = EdgeId(
+                Node::new(start, 0, TrafficKind::Road),
+                Node::new(end, 0, TrafficKind::Road),
+            );
+            graph.edges.insert(
+                id,
+                Edge {
+                    id,
+                    start,
+                    end,
+                    speed: 10.0,
+                    airport: false,
+                },
+            );
         }
         for distance in [14_999.0, 15_001.0] {
             let start = Vec3::new(distance, 0.0, -40.0);
             let end = Vec3::new(distance, 0.0, 40.0);
-            let id = EdgeId(Node::new(start, 0, TrafficKind::Road), Node::new(end, 0, TrafficKind::Road));
-            graph.edges.insert(id, Edge { id, start, end, speed: 10.0, airport: false });
+            let id = EdgeId(
+                Node::new(start, 0, TrafficKind::Road),
+                Node::new(end, 0, TrafficKind::Road),
+            );
+            graph.edges.insert(
+                id,
+                Edge {
+                    id,
+                    start,
+                    end,
+                    speed: 10.0,
+                    airport: false,
+                },
+            );
             if distance < TRAFFIC_RANGE {
                 distant = Some(id);
             } else {
@@ -1102,7 +1151,10 @@ mod tests {
             [false, false, false, false, false, true, false]
         );
         for lighting in [TrafficLighting::Day, TrafficLighting::Night] {
-            assert_eq!(vehicle_visuals(lighting, false, true, 1.0, false), [false; 7]);
+            assert_eq!(
+                vehicle_visuals(lighting, false, true, 1.0, false),
+                [false; 7]
+            );
         }
     }
 
