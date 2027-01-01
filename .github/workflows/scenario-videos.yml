@@ -7,32 +7,6 @@ permissions:
   contents: read
 
 jobs:
-  osm:
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - { name: monaco, location: monaco }
-          - { name: amsterdam, location: amsterdam }
-          - { name: schiphol, location: schiphol }
-          - { name: schiphol-night, location: schiphol, night: true }
-          - { name: lax-night, location: lax, night: true }
-          - { name: manhattan, location: manhattan }
-          - { name: london-city, location: london-city }
-          - { name: rio, location: rio }
-          - { name: florence, location: florence }
-          - { name: gibraltar, location: gibraltar }
-          - { name: europe-night, location: europe, night: true }
-          - { name: traffic-day, location: monaco, showcase: true }
-          - { name: traffic-night, location: monaco, showcase: true, night: true }
-    uses: ./.github/workflows/scenario-video-render.yml
-    with:
-      name: ${{ matrix.name }}
-      location: ${{ matrix.location }}
-      night: ${{ matrix.night || false }}
-      showcase: ${{ matrix.showcase || false }}
-
   tracks:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -47,7 +21,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .scenario-data/adsb
-          for location in schiphol london europe; do
+          for location in schiphol; do
             if [ "$location" = schiphol ]; then
               set -- 52.319136 4.750118 40
             elif [ "$location" = london ]; then
@@ -75,10 +49,10 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        location: [schiphol, london, europe]
+        location: [schiphol]
     uses: ./.github/workflows/scenario-video-render.yml
     with:
       name: ${{ matrix.location }}-adsb
       location: ${{ matrix.location }}
-      night: true
+      night: false
       adsb: true
