@@ -129,7 +129,7 @@ pub(crate) fn build_water_mesh(
             let [x, z] = vertex.position;
             let height =
                 get_elevation_for_chunk(Vec3::new(x, 0.0, z), heightmap, chunk).unwrap_or(0.0);
-            [x, height + 0.3, z]
+            [x, height + 2.0, z]
         })
         .collect();
     let mut mesh = Mesh::new(

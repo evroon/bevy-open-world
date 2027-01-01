@@ -393,7 +393,11 @@ fn spawn_camera(
     let overview = |viewport_height| {
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical { viewport_height },
-            far: 1_000_000.0,
+            far: if viewport_height > 100_000.0 {
+                1_000_000.0
+            } else {
+                100_000.0
+            },
             ..OrthographicProjection::default_3d()
         })
     };
@@ -446,7 +450,7 @@ fn spawn_camera(
         Location::LondonCityAirport => london_city_view(),
         Location::RioDeJaneiro => (
             Vec3::new(-700.0, 0.0, -800.0),
-            Vec3::new(2_800.0, 3_000.0, 4_000.0),
+            Vec3::new(4_200.0, 4_500.0, 6_000.0),
             overview(7_500.0),
         ),
         Location::Florence => (
