@@ -282,22 +282,52 @@ fn spawn_vehicles(
     assets: Res<VehicleAssets>,
     time: Res<Time>,
     mut elapsed: Local<f32>,
-    vehicles: Query<&Vehicle>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    vehicles: Query<(Entity, &Vehicle, &GlobalTransform)>,
 ) {
     *elapsed += time.delta_secs();
     if !graph.is_changed() && *elapsed < 2.0 {
         return;
     }
     *elapsed = 0.0;
-    let mut present: std::collections::HashSet<_> = vehicles.iter().map(|v| v.edge).collect();
+    let Some((_, camera)) = cameras.iter().find(|(camera, _)| camera.is_active) else {
+        return;
+    };
+    let (focus, radius) = traffic_focus(camera);
+    let radius_squared = radius * radius;
+    let mut present = std::collections::HashSet::new();
+    let mut count = 0;
+    for (entity, vehicle, transform) in &vehicles {
+        if transform.translation().xz().distance_squared(focus) > radius_squared {
+            commands.entity(entity).despawn();
+        } else {
+            present.insert(vehicle.edge);
+            count += 1;
+        }
+    }
     let mut ids: Vec<_> = graph.edges.keys().copied().collect();
-    ids.sort_unstable_by_key(|id| edge_seed(*id));
-    let mut count = vehicles.iter().count();
+    ids.sort_unstable_by(|a, b| {
+        let distance = |id| {
+            let edge = graph.edges[&id];
+            ((edge.start + edge.end) * 0.5).xz().distance_squared(focus)
+        };
+        distance(*a)
+            .total_cmp(&distance(*b))
+            .then_with(|| edge_seed(*a).cmp(&edge_seed(*b)))
+    });
+    let before = count;
     for id in ids {
         if count >= MAX_VEHICLES {
             break;
         }
         let edge = graph.edges[&id];
+        if ((edge.start + edge.end) * 0.5)
+            .xz()
+            .distance_squared(focus)
+            > radius_squared
+        {
+            break;
+        }
         let length = edge.start.distance(edge.end);
         let seed = edge_seed(id);
         if present.contains(&id) || seed % 10_000 >= ((length / 150.0).min(1.0) * 10_000.0) as u32 {
@@ -397,6 +427,24 @@ fn spawn_vehicles(
         present.insert(id);
         count += 1;
     }
+    debug!(
+        "Traffic graph: {} edges; {} vehicles ({} added), focus {focus:?}, radius {radius:.0}m",
+        graph.edges.len(),
+        count,
+        count - before,
+    );
+}
+
+fn traffic_focus(camera: &GlobalTransform) -> (Vec2, f32) {
+    let position = camera.translation();
+    let forward = camera.rotation() * -Vec3::Z;
+    let distance = if forward.y < -0.001 {
+        (-position.y / forward.y).max(0.0)
+    } else {
+        0.0
+    };
+    let center = position + forward * distance;
+    (center.xz(), (position.y.abs() * 3.0).max(500.0))
 }
 
 fn move_vehicles(
@@ -823,6 +871,16 @@ mod tests {
         assert_eq!(a, Vec2::new(-0.5, 0.0));
         assert_eq!(b, Vec2::new(0.5, 0.0));
         assert!(clip_segment(Vec2::new(1.0, 1.0), Vec2::new(2.0, 2.0)).is_none());
+    }
+
+    #[test]
+    fn traffic_focus_tracks_the_ground_in_front_of_the_camera() {
+        let camera = GlobalTransform::from(
+            Transform::from_xyz(0.0, 100.0, 100.0).looking_at(Vec3::ZERO, Vec3::Y),
+        );
+        let (focus, radius) = traffic_focus(&camera);
+        assert!(focus.length() < 0.001);
+        assert_eq!(radius, 500.0);
     }
 
     #[test]

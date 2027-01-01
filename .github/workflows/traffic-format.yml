@@ -41,6 +41,7 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
           LIBGL_ALWAYS_SOFTWARE: "1"
+          RUST_LOG: bevy_osm::traffic=debug
         run: |
           cargo build --bin osm-screenshot
           mkdir -p "$RUNNER_TEMP/traffic-visual"
@@ -79,7 +80,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - name: Run traffic tests
-        run: cargo test -p bevy-osm --lib traffic::tests
+        run: cargo test --all-features --workspace traffic::tests
 
   format:
     runs-on: ubuntu-24.04
