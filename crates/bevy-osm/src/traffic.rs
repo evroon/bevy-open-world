@@ -311,14 +311,23 @@ fn spawn_vehicles(
             count += 1;
         }
     }
-    let mut ids: Vec<_> = graph.edges.keys().copied().collect();
+    if count >= MAX_VEHICLES {
+        return;
+    }
+    let distance = |edge: &Edge| {
+        ((edge.start + edge.end) * 0.5)
+            .xz()
+            .distance_squared(focus)
+    };
+    let mut ids: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|(_, edge)| distance(edge) <= radius_squared)
+        .map(|(id, _)| *id)
+        .collect();
     ids.sort_unstable_by(|a, b| {
-        let distance = |id| {
-            let edge = graph.edges[&id];
-            ((edge.start + edge.end) * 0.5).xz().distance_squared(focus)
-        };
-        distance(*a)
-            .total_cmp(&distance(*b))
+        distance(&graph.edges[a])
+            .total_cmp(&distance(&graph.edges[b]))
             .then_with(|| edge_seed(*a).cmp(&edge_seed(*b)))
     });
     let before = count;
@@ -327,9 +336,6 @@ fn spawn_vehicles(
             break;
         }
         let edge = graph.edges[&id];
-        if ((edge.start + edge.end) * 0.5).xz().distance_squared(focus) > radius_squared {
-            break;
-        }
         let length = edge.start.distance(edge.end);
         let seed = edge_seed(id);
         if present.contains(&id) || seed % 10_000 >= ((length / 150.0).min(1.0) * 10_000.0) as u32 {

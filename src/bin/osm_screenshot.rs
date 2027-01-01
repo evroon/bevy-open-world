@@ -410,6 +410,7 @@ fn focus_traffic_camera(
     mut focused: Local<Option<Entity>>,
     vehicles: Query<(Entity, &GlobalTransform), With<bevy_osm::traffic::TrafficVehicle>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
+    mut time: ResMut<Time<Virtual>>,
 ) {
     if !closeup.0 {
         return;
@@ -432,11 +433,11 @@ fn focus_traffic_camera(
     };
     let target = vehicle.translation();
     for mut camera in &mut cameras {
-        *camera = Transform::from_translation(
-            target + vehicle.rotation() * Vec3::new(15.0, 20.0, 25.0),
-        )
-        .looking_at(target, Vec3::Y);
+        *camera =
+            Transform::from_translation(target + vehicle.rotation() * Vec3::new(15.0, 100.0, 75.0))
+                .looking_at(target, Vec3::Y);
     }
+    time.pause();
     *focused = Some(entity);
 }
 
