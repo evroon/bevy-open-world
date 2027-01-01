@@ -53,12 +53,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
+        id: build-cache
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: traffic-video-${{ runner.arch }}-${{ github.run_id }}
+          key: traffic-video-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
           restore-keys: |
             traffic-video-${{ runner.arch }}-
       - uses: actions-rs/toolchain@v1
@@ -81,13 +82,13 @@ jobs:
         continue-on-error: true
         run: cargo build --bin osm-screenshot
       - uses: actions/cache/save@v6
-        if: always() && steps.build.outcome != 'skipped'
+        if: always() && steps.build.outcome != 'skipped' && steps.build-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: traffic-video-${{ runner.arch }}-${{ github.run_id }}
+          key: traffic-video-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
       - name: Check build result
         if: steps.build.outcome != 'success'
         run: exit 1
@@ -151,12 +152,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
+        id: test-cache
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: traffic-golden-${{ runner.arch }}-${{ github.run_id }}
+          key: traffic-golden-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
           restore-keys: |
             traffic-golden-${{ runner.arch }}-
             traffic-video-${{ runner.arch }}-
@@ -173,13 +175,13 @@ jobs:
         continue-on-error: true
         run: cargo test -p bevy-osm --lib traffic::tests -- --nocapture
       - uses: actions/cache/save@v6
-        if: always() && steps.golden.outcome != 'skipped'
+        if: always() && steps.golden.outcome != 'skipped' && steps.test-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry/
             ~/.cargo/git/
             target/
-          key: traffic-golden-${{ runner.arch }}-${{ github.run_id }}
+          key: traffic-golden-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
       - name: Check golden result
         if: steps.golden.outcome != 'success'
         run: exit 1

@@ -339,7 +339,12 @@ fn closest_point_on_edge(edge: &Edge, position: Vec3) -> Vec3 {
     start + direction * progress
 }
 
-fn position_in_view(camera: &Camera, transform: &GlobalTransform, position: Vec3, margin: f32) -> bool {
+fn position_in_view(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    position: Vec3,
+    margin: f32,
+) -> bool {
     camera
         .world_to_viewport(transform, position)
         .is_ok_and(|point| {
@@ -899,12 +904,14 @@ fn tile_edges(
         |point: Vec2| (point + Vec2::splat(0.5)) * factor as f32 - offset - Vec2::splat(0.5);
     let world = |point: Vec2, kind: TrafficKind| -> Option<Vec3> {
         let horizontal = rect.center() + point * rect.size();
-        let height = if kind == TrafficKind::Ferry {
-            0.0
+        let height = get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)?;
+        // Chunk transforms add one meter; road and water meshes add one and two more.
+        let surface_offset = if kind == TrafficKind::Ferry {
+            3.0
         } else {
-            get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)?
+            2.0
         };
-        Some(Vec3::new(horizontal.x, height + 1.0, horizontal.y))
+        Some(Vec3::new(horizontal.x, height + surface_offset, horizontal.y))
     };
     let mut edges = Vec::new();
     for line in lines {
@@ -1045,14 +1052,16 @@ mod tests {
             return;
         }
         *started = true;
+        let rect = Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0));
         let entity = commands
             .spawn((
                 fixture.0.clone(),
+                bevy_terrain::mesh::rect_to_transform(rect),
                 QuadTreeNodeComponent {
                     x: 0,
                     y: 0,
                     lod: 0,
-                    rect: Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0)),
+                    rect,
                 },
             ))
             .id();
@@ -1082,10 +1091,10 @@ mod tests {
 
     fn snapshot_meshes<T: Component>(world: &mut World) -> Vec<String> {
         let mut query = world
-            .query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility), With<T>>();
+            .query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility, &GlobalTransform), With<T>>();
         let mut rows: Vec<_> = query
             .iter(world)
-            .map(|(mesh, material, visibility)| {
+            .map(|(mesh, material, visibility, transform)| {
                 let mesh = world
                     .resource::<Assets<Mesh>>()
                     .get(&mesh.0)
@@ -1112,7 +1121,8 @@ mod tests {
                     positions
                         .iter()
                         .map(|position| {
-                            format!("{:.4},{:.2},{:.4}", position[0], position[1], position[2])
+                            let position = transform.transform_point(Vec3::from_array(*position));
+                            format!("{:.2},{:.2},{:.2}", position.x, position.y, position.z)
                         })
                         .collect::<Vec<_>>()
                         .join(";")
@@ -1332,6 +1342,18 @@ mod tests {
             road_meshes > 0 && building_meshes > 0,
             "fixture must produce visible scene meshes"
         );
+        let road_height = {
+            let mut query = world
+                .query_filtered::<(&Mesh3d, &GlobalTransform), With<crate::load_data::OSMStroke>>();
+            let (mesh, transform) = query.iter(world).next().expect("road mesh");
+            let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("unexpected road mesh positions");
+            };
+            transform.transform_point(Vec3::from_array(positions[0])).y
+        };
         let graph = world.resource::<TrafficGraph>();
         assert!(!graph.edges.is_empty(), "fixture must generate route edges");
         for kind in [TrafficKind::Road, TrafficKind::Rail, TrafficKind::Ferry] {
@@ -1339,6 +1361,11 @@ mod tests {
                 graph.edges.keys().any(|id| id.0.kind == kind),
                 "missing {kind:?}"
             );
+        }
+        for edge in graph.edges.values() {
+            let expected = road_height + if edge.id.0.kind == TrafficKind::Ferry { 1.0 } else { 0.0 };
+            assert!((edge.start.y - expected).abs() < 0.01);
+            assert!((edge.end.y - expected).abs() < 0.01);
         }
         assert!(
             graph.edges.values().any(|edge| edge.airport),

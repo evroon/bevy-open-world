@@ -31,7 +31,8 @@ Airport service traffic appears where airport areas and suitable service roads a
 geometry is hidden at night, while emissive front and rear lights use distance-dependent detail.
 Traffic is shown within 15 km of the camera wherever mapped routes are loaded. Distant daytime
 vehicles use small colored markers; distant nighttime vehicles use single lights. The simulation
-distributes a bounded number of vehicles across distance bands.
+distributes a bounded number of vehicles across distance bands and favors visible routes as the
+camera and map tiles change.
 The 15 km limit is measured in three dimensions, so surface traffic is outside the range of the
 high-altitude Europe overview until the camera moves closer to the ground.
 Use `--traffic-showcase` for a closer view with buildings visible:
