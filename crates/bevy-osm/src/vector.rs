@@ -30,6 +30,12 @@ pub struct GroundLine {
     pub line: LineString<f64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Settlement {
+    pub position: Vec2,
+    pub rank: u8,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct VectorTile {
     pub instructions: Vec<PolygonInstruction>,
@@ -37,6 +43,7 @@ pub struct VectorTile {
     pub waterways: Vec<WaterwayLine>,
     pub ground: Vec<GroundPolygon>,
     pub ground_lines: Vec<GroundLine>,
+    pub settlements: Vec<Settlement>,
 }
 
 pub fn parse_pbf(pbf_data: Vec<u8>) -> Result<VectorTile, ParserError> {
@@ -87,6 +94,29 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
 
     for feature in features {
         let tags = get_tags(&feature);
+        if layer_name == OMTLayer::Place {
+            let class = tags
+                .iter()
+                .find(|tag| tag.key == "class")
+                .map(|tag| tag.val.as_str());
+            if matches!(class, Some("city" | "town")) {
+                let rank = tags
+                    .iter()
+                    .find(|tag| tag.key == "rank")
+                    .and_then(|tag| tag.val.parse().ok())
+                    .unwrap_or(5);
+                match &feature.geometry {
+                    Geometry::Point(point) => add_settlement(&mut tile.settlements, &point.0, rank),
+                    Geometry::MultiPoint(points) => {
+                        for point in points {
+                            add_settlement(&mut tile.settlements, &point.0, rank);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
         if layer_name == OMTLayer::Aeroway {
             let normalize = |coord: Coord<i32>| Coord {
                 x: (coord.x as f64 - 2048.0) / 4096.0,
@@ -221,6 +251,16 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
     Ok(())
 }
 
+fn add_settlement(settlements: &mut Vec<Settlement>, coord: &Coord<i32>, rank: u8) {
+    let point = transform_coord(coord);
+    if (-0.5..0.5).contains(&point.x) && (-0.5..0.5).contains(&point.y) {
+        settlements.push(Settlement {
+            position: Vec2::new(point.x, point.y),
+            rank,
+        });
+    }
+}
+
 fn add_waterway(waterways: &mut Vec<WaterwayLine>, tags: &[Tag], line: LineString<f64>) {
     if tags.iter().any(|tag| {
         (matches!(tag.key.as_str(), "tunnel" | "covered")
@@ -245,6 +285,17 @@ fn add_waterway(waterways: &mut Vec<WaterwayLine>, tags: &[Tag], line: LineStrin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_settlements_are_owned_by_one_tile() {
+        let mut settlements = Vec::new();
+        for x in [-1, 0, 4095, 4096] {
+            add_settlement(&mut settlements, &Coord { x, y: 2048 }, 2);
+        }
+        assert_eq!(settlements.len(), 2);
+        assert_eq!(settlements[0].position.x, -0.5);
+        assert!(settlements[1].position.x < 0.5);
+    }
 
     #[test]
     fn waterway_lines_skip_covered_water() {

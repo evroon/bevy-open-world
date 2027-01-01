@@ -96,7 +96,7 @@ pub(crate) fn build_ground_image(tile: &VectorTile, chunk: &Chunk) -> Image {
             warn!("Could not tessellate OSM ground polygon: {error}");
             continue;
         }
-        for triangle in buffers.indices.chunks_exact(3) {
+        for triangle in buffers.indices.as_chunks::<3>().0 {
             let a = Vec2::from_array(buffers.vertices[triangle[0] as usize].position);
             let b = Vec2::from_array(buffers.vertices[triangle[1] as usize].position);
             let c = Vec2::from_array(buffers.vertices[triangle[2] as usize].position);
@@ -152,7 +152,7 @@ pub(crate) fn build_ground_image(tile: &VectorTile, chunk: &Chunk) -> Image {
             warn!("Could not tessellate OSM airport surface: {error}");
             continue;
         }
-        for triangle in buffers.indices.chunks_exact(3) {
+        for triangle in buffers.indices.as_chunks::<3>().0 {
             let a = Vec2::from_array(buffers.vertices[triangle[0] as usize].position);
             let b = Vec2::from_array(buffers.vertices[triangle[1] as usize].position);
             let c = Vec2::from_array(buffers.vertices[triangle[2] as usize].position);

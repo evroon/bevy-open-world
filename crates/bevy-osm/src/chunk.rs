@@ -96,8 +96,12 @@ impl Chunk {
 }
 
 pub fn get_root_chunk_for_location(location: &Location) -> QuadTreeNode {
+    get_root_chunk_for_location_at_zoom(location, 9)
+}
+
+pub fn get_root_chunk_for_location_at_zoom(location: &Location, zoom: i8) -> QuadTreeNode {
     let origin = location.get_world_center();
-    let chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, 9);
+    let chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, zoom);
     let area_meters = chunk.get_area_in_meters(location.get_world_center());
     QuadTreeNode::new(area_meters.center(), area_meters.size(), chunk.x, chunk.y)
 }
@@ -209,6 +213,18 @@ mod tests {
         assert!(amsterdam.rect.contains(Vec2::ZERO));
         assert!(schiphol.rect.contains(Vec2::ZERO));
         assert_ne!(amsterdam.rect.center(), schiphol.rect.center());
+    }
+
+    #[test]
+    fn continental_roots_use_geographic_tile_boundaries() {
+        let location = Location::Europe;
+        let root = get_root_chunk_for_location_at_zoom(&location, 4);
+        assert_eq!((root.x, root.y), (8, 5));
+        assert!(root.rect.contains(Vec2::ZERO));
+        let mut north = get_chunk_for_coord(52.0, 19.0, 4);
+        north.y -= 1;
+        let north = north.get_area_in_meters(location.get_world_center());
+        assert!((north.max.y - root.rect.min.y).abs() < 4.0);
     }
 
     #[test]

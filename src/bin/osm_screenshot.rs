@@ -10,10 +10,10 @@ use bevy::{
     camera::{Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
     light::{
-        Atmosphere, CascadeShadowConfigBuilder, DirectionalLightShadowMap,
-        atmosphere::ScatteringMedium,
+        Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder,
+        DirectionalLightShadowMap, atmosphere::ScatteringMedium,
     },
-    pbr::AtmosphereSettings,
+    pbr::{AtmosphereSettings, DefaultOpaqueRendererMethod, ScreenSpaceReflections},
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -27,7 +27,7 @@ use bevy::{
 use bevy_adsb::history::{HistoricalTracks, HistoryDisplay, HistoryPlugin};
 use bevy_egui::EguiPlugin;
 use bevy_osm::{
-    OSMPlugin, RootTileRadius,
+    OSMPlugin, RootTileRadius, RootTileZoom,
     chunk::{Chunk, LAT_LON_TO_METERS_CONVERSION},
     config::OSMConfig,
     load_data::{ComputeVectorTile, OSMBuilding},
@@ -36,7 +36,7 @@ use bevy_osm::{
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
-const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy)]
 enum Scene {
@@ -87,7 +87,10 @@ fn main() {
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
-    if matches!(location, Location::RioDeJaneiro | Location::Florence) {
+    if location == Location::Europe {
+        app.insert_resource(RootTileRadius(3))
+            .insert_resource(RootTileZoom(4));
+    } else if matches!(location, Location::RioDeJaneiro | Location::Florence) {
         app.insert_resource(RootTileRadius(1));
     }
     if let Some(path) = adsb_csv {
@@ -166,6 +169,7 @@ fn main() {
 
     match scene {
         Scene::Osm => {
+            app.insert_resource(DefaultOpaqueRendererMethod::deferred());
             app.insert_resource(OSMConfig {
                 textured_buildings: true,
                 textured_surfaces: true,
@@ -205,7 +209,7 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence] \
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
                      [--adsb-csv PATH]"
                 );
@@ -267,6 +271,7 @@ fn parse_args() -> Result<Options, String> {
         "london" => Location::London,
         "rio" => Location::RioDeJaneiro,
         "florence" => Location::Florence,
+        "europe" => Location::Europe,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     if adsb_csv.is_some()
@@ -398,6 +403,17 @@ fn spawn_camera(
             Vec3::new(0.0, 180_000.0, 1.0),
             overview(160_000.0),
         ),
+        Location::Europe => (
+            Vec3::ZERO,
+            Vec3::new(0.0, 7_000_000.0, 1_000.0),
+            Projection::Orthographic(OrthographicProjection {
+                scaling_mode: ScalingMode::FixedVertical {
+                    viewport_height: 6_000_000.0,
+                },
+                far: 20_000_000.0,
+                ..OrthographicProjection::default_3d()
+            }),
+        ),
         Location::Amsterdam => (
             Vec3::new(-400.0, 0.0, 0.0),
             Vec3::new(0.0, 1_100.0, 650.0),
@@ -458,16 +474,21 @@ fn spawn_camera(
         projection,
     ));
     let sunset = config.location == Location::LondonCityAirport;
-    let atmosphere = sunset || matches!(config.location, Location::NewYork | Location::Florence);
-    if night.0 || atmosphere {
-        camera.insert((Hdr, Tonemapping::TonyMcMapface, Bloom::NATURAL));
-    }
-    if atmosphere {
-        camera.insert(AtmosphereSettings::default());
-        commands.spawn(Atmosphere::earth(
-            scattering_mediums.add(ScatteringMedium::earth(256, 256)),
-        ));
-    }
+    camera.insert((
+        Hdr,
+        Tonemapping::TonyMcMapface,
+        Bloom::NATURAL,
+        Msaa::Off,
+        AtmosphereSettings::default(),
+        AtmosphereEnvironmentMapLight::default(),
+        ScreenSpaceReflections {
+            min_perceptual_roughness: 0.0..0.05,
+            ..default()
+        },
+    ));
+    commands.spawn(Atmosphere::earth(
+        scattering_mediums.add(ScatteringMedium::earth(256, 256)),
+    ));
     commands.insert_resource(DirectionalLightShadowMap { size: 4096 });
     commands.spawn((
         DirectionalLight {
@@ -585,7 +606,9 @@ fn capture_screenshot(
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
-        && (history.is_some() || !building_meshes.is_empty());
+        && (history.is_some()
+            || config.location == Location::Europe
+            || !building_meshes.is_empty());
     if ready {
         options.settled += time.delta();
     } else {
@@ -602,13 +625,7 @@ fn capture_screenshot(
             .spawn(Screenshot::primary_window())
             .observe(save_screenshot);
         options.requested = true;
-    } else if options.elapsed
-        >= if history.is_some() {
-            Duration::from_secs(300)
-        } else {
-            SCREENSHOT_TIMEOUT
-        }
-    {
+    } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
              {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}",

@@ -16,7 +16,7 @@
 The OSM screenshot renderer waits for map chunks to load, vector tasks to finish, and building
 meshes to spawn before capturing. Regenerate the images with
 `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.jpg`.
-Use `amsterdam`, `schiphol`, `lax`, `manhattan`, `london-city`, `rio`, or `florence` for other
+Use `amsterdam`, `schiphol`, `lax`, `manhattan`, `london-city`, `rio`, `florence`, or `europe` for other
 views, and add
 `--night` for nighttime views. Manhattan uses textured daytime buildings; London City Airport uses
 a sunset sky and illuminated airport lights. Elevation tiles are required; the renderer reports
@@ -27,6 +27,10 @@ deterministic local scene, with no OSM or raster-tile requests, and allows up to
 The OSM renderer draws water polygons and mapped waterways using the existing animated water material.
 It uses OSM land-cover, land-use, and airport polygons to color the terrain by default. Disable
 **Vector ground** in the OSM controls to use the selected raster tile source instead.
+The supplied 3D cameras use screen-space water reflections with the atmosphere as an environment
+fallback; screen-space reflections cannot show off-screen objects.
+The Europe night view uses OSM city and town locations as schematic light markers, not measured
+nighttime light emissions.
 On headless Linux, the test uses Mesa lavapipe as a CPU-only Vulkan adapter; set `WGPU_BACKEND=vulkan`
 and `VK_ICD_FILENAMES` to the `lvp_icd*.json` file under `/usr/share/vulkan/icd.d`, and run under
 Xvfb.

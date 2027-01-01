@@ -23,7 +23,7 @@ pub mod water;
 use crate::{
     assets::mvt::{MVTAsset, MVTAssetLoader},
     cache::ensure_session_is_valid,
-    chunk::{get_chunk_for_coord, get_root_chunk_for_location},
+    chunk::{get_chunk_for_coord, get_root_chunk_for_location_at_zoom},
     config::OSMConfig,
     load_data::{
         OSMBuilding, OSMBuildingLight, OSMLight, OSMStroke, handle_vector_tasks,
@@ -48,6 +48,15 @@ pub struct OSMPlugin;
 #[derive(Resource, Default)]
 pub struct RootTileRadius(pub i32);
 
+#[derive(Resource)]
+pub struct RootTileZoom(pub u8);
+
+impl Default for RootTileZoom {
+    fn default() -> Self {
+        Self(9)
+    }
+}
+
 impl Plugin for OSMPlugin {
     fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<WaterMaterialPlugin>() {
@@ -57,6 +66,7 @@ impl Plugin for OSMPlugin {
             .init_resource::<water::MapWaterMaterial>()
             .init_resource::<MapMeshHandle>()
             .init_resource::<OSMConfig>()
+            .init_resource::<RootTileZoom>()
             .init_resource::<OSMPerformance>()
             .init_asset::<MVTAsset>()
             .init_asset_loader::<MVTAssetLoader>()
@@ -152,35 +162,34 @@ pub fn build_terrain_tile(
     mut commands: Commands,
     osm_config: Res<OSMConfig>,
     radius: Option<Res<RootTileRadius>>,
+    root_zoom: Res<RootTileZoom>,
 ) {
     let origin = osm_config.location.get_world_center();
+    let root_chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, root_zoom.0 as i8);
 
     let config = QuadTreeConfig {
         k: 1.1,
         min_lod: 0,
         max_lod: 13,
-        size: get_chunk_for_coord(origin.x as f64, origin.y as f64, 9)
-            .get_size_in_meters()
-            .x,
+        size: root_chunk.get_size_in_meters().x,
     };
 
     ensure_session_is_valid(&osm_config.raster_tile_source);
 
-    let root = get_root_chunk_for_location(&osm_config.location);
+    let root = get_root_chunk_for_location_at_zoom(&osm_config.location, root_zoom.0 as i8);
     let radius = radius.map_or(0, |radius| radius.0);
     for dx in -radius..=radius {
         for dy in -radius..=radius {
-            let center = root.rect.center()
-                + Vec2::new(
-                    dx as f32 * root.rect.width(),
-                    dy as f32 * root.rect.height(),
-                );
+            let mut chunk = root_chunk.clone();
+            chunk.x += dx;
+            chunk.y += dy;
+            let area = chunk.get_area_in_meters(origin);
             commands.spawn((
                 Transform::IDENTITY,
                 QuadTree {
                     root: bevy_terrain::quadtree::QuadTreeNode::new(
-                        center,
-                        root.rect.size(),
+                        area.center(),
+                        area.size(),
                         root.x + dx,
                         root.y + dy,
                     ),

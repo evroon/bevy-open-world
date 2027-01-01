@@ -4,6 +4,7 @@ use strum_macros::Display;
 #[derive(PartialEq, Eq, Hash, Display, Clone)]
 pub enum Location {
     Amsterdam,
+    Europe,
     Florence,
     London,
     LondonCityAirport,
@@ -18,6 +19,7 @@ impl Location {
     pub fn get_world_center(&self) -> Vec2 {
         match self {
             Self::Amsterdam => Vec2::new(52.3728, 4.8936),
+            Self::Europe => Vec2::new(52.0, 19.0),
             Self::Florence => Vec2::new(43.7731, 11.2560),
             Self::London => Vec2::new(51.509865, -0.118092),
             Self::LondonCityAirport => Vec2::new(51.5048, 0.0495),
@@ -31,6 +33,7 @@ impl Location {
     pub fn get_name(&self) -> String {
         match self {
             Self::Amsterdam => "Amsterdam".into(),
+            Self::Europe => "Europe".into(),
             Self::Florence => "Florence".into(),
             Self::London => "London".into(),
             Self::LondonCityAirport => "London City Airport".into(),

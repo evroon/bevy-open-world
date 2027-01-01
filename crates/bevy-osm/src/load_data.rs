@@ -1,4 +1,5 @@
 use crate::{
+    RootTileZoom,
     assets::mvt::MVTAsset,
     building::{
         build_building_mesh, build_facade_mesh, build_textured_roof_mesh, polygon_building,
@@ -60,6 +61,21 @@ enum BuildingSurface {
     Roof(usize),
 }
 
+fn apply_building_tint(mesh: &mut Mesh, tags: &[Tag], seed: u32) {
+    let has_colour = tags
+        .iter()
+        .any(|tag| matches!(tag.key.as_str(), "building:colour" | "colour"));
+    let brightness = if has_colour {
+        1.0
+    } else {
+        0.9 + (seed % 21) as f32 * 0.01
+    };
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_COLOR,
+        vec![[brightness, brightness, brightness, 1.0]; mesh.count_vertices()],
+    );
+}
+
 fn merge_building_meshes(buildings: Vec<(Mesh, BuildingSurface)>) -> Vec<(Mesh, BuildingSurface)> {
     let mut merged: HashMap<BuildingSurface, Mesh> = HashMap::new();
     for (mesh, surface) in buildings {
@@ -89,9 +105,10 @@ pub fn insert_chunks_from_quadtree(
     nodes_to_load: Query<(Entity, &QuadTreeNodeComponent), Without<Chunk>>,
     asset_server: Res<AssetServer>,
     config: Res<OSMConfig>,
+    root_zoom: Res<RootTileZoom>,
 ) {
     nodes_to_load.iter().for_each(|(entity, node)| {
-        let zxy = (node.lod + 9, node.x, node.y);
+        let zxy = (node.lod + root_zoom.0, node.x, node.y);
         let (z, x, y) = zxy;
 
         commands.entity(entity).insert(Chunk {
@@ -295,21 +312,34 @@ pub fn load_chunk(
         let water_mesh = crate::water::build_water_mesh(&mvt, &vector_chunk, &heightmap);
         let ground_image =
             vector_ground.then(|| crate::ground::build_ground_image(&mvt, &vector_chunk));
+        if vector_chunk.z < 9 && lights_visible {
+            for settlement in &mvt.settlements {
+                lights.settlement(
+                    settlement.position,
+                    settlement.rank,
+                    &vector_chunk,
+                    &heightmap,
+                );
+            }
+        }
         for (tags, layer, source_polygon) in &mvt.instructions {
             let mut light_polygon = source_polygon.clone();
             remap_to_chunk(&mut light_polygon, &vector_chunk);
             let overzoom = (vector_chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
             let source_size = vector_chunk.get_size_in_meters() * (1 << overzoom) as f32;
-            if !redundant_airport_polygon(
-                tags,
-                layer,
-                source_polygon,
-                &mvt.instructions,
-                source_size,
-            ) {
+            if vector_chunk.z >= 9
+                && !redundant_airport_polygon(
+                    tags,
+                    layer,
+                    source_polygon,
+                    &mvt.instructions,
+                    source_size,
+                )
+            {
                 lights.path(tags, layer, &light_polygon, &vector_chunk, &heightmap);
             }
-            if *layer == crate::schema::layer::OMTLayer::Aeroway
+            if vector_chunk.z >= 9
+                && *layer == crate::schema::layer::OMTLayer::Aeroway
                 && tags
                     .iter()
                     .any(|tag| tag.key == "class" && tag.val == "apron")
@@ -428,20 +458,22 @@ pub fn load_chunk(
                                 building_textures(tags, building.height, seed as usize);
                             let size = vector_chunk.get_size_in_meters();
                             for (windows, index) in [(false, wall), (true, window)] {
-                                if let Some(mesh) =
+                                if let Some(mut mesh) =
                                     build_facade_mesh(&building_polygon, size, windows, has_windows)
                                 {
+                                    apply_building_tint(&mut mesh, tags, seed);
                                     computed_buildings.push((
                                         mesh.translated_by(Vec3::Y * base),
                                         BuildingSurface::Facade(index * 2 + (seed as usize % 2)),
                                     ));
                                 }
                             }
-                            let mesh = build_textured_roof_mesh(
+                            let mut mesh = build_textured_roof_mesh(
                                 &building_polygon,
                                 size,
                                 roof_texture_scale(roof),
                             );
+                            apply_building_tint(&mut mesh, tags, seed);
                             computed_buildings.push((
                                 mesh.translated_by(Vec3::Y * base),
                                 BuildingSurface::Roof(roof),

@@ -113,7 +113,7 @@ fn light_disc_radius(
         Projection::Orthographic(p) => p.area.height() / viewport_height,
         Projection::Custom(_) => return None,
     };
-    Some(original_radius.clamp(world_per_pixel * 1.25, world_per_pixel * 3.0))
+    Some(original_radius.clamp(world_per_pixel * 0.75, world_per_pixel * 2.0))
 }
 
 impl LightMesh {
@@ -159,6 +159,21 @@ pub(crate) struct LightMeshes {
 }
 
 impl LightMeshes {
+    pub(crate) fn settlement(&mut self, point: Vec2, rank: u8, chunk: &Chunk, heightmap: &Image) {
+        let Some(height) =
+            get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)
+        else {
+            return;
+        };
+        let radius_m = 15_000.0 / f32::from(rank.max(1)).sqrt();
+        let radius = Vec2::splat(radius_m) / chunk.get_size_in_meters();
+        self.surfaces.entry(LightColor::Local).or_default().disc(
+            Vec3::new(point.x, height + 30.0, point.y),
+            Vec3::X * radius.x,
+            Vec3::Z * radius.y,
+        );
+    }
+
     fn ground_light(&mut self, color: LightColor, point: Vec2, chunk: &Chunk, heightmap: &Image) {
         self.add_ground_light(color, point, point, 1.5, chunk, heightmap);
     }
@@ -606,15 +621,13 @@ mod tests {
             fov: std::f32::consts::FRAC_PI_2,
             ..default()
         });
-        assert!((light_disc_radius(&projection, 1000.0, 10.0, 2.0).unwrap() - 0.06).abs() < 0.001);
+        assert!((light_disc_radius(&projection, 1000.0, 10.0, 2.0).unwrap() - 0.04).abs() < 0.001);
         assert_eq!(
             light_disc_radius(&projection, 1000.0, 500.0, 2.0),
             Some(2.0)
         );
-        assert!((light_disc_radius(&projection, 1000.0, 2000.0, 2.0).unwrap() - 5.0).abs() < 0.001);
-        assert!(
-            (light_disc_radius(&projection, 1000.0, 4000.0, 2.0).unwrap() - 10.0).abs() < 0.001
-        );
+        assert!((light_disc_radius(&projection, 1000.0, 2000.0, 2.0).unwrap() - 3.0).abs() < 0.001);
+        assert!((light_disc_radius(&projection, 1000.0, 4000.0, 2.0).unwrap() - 6.0).abs() < 0.001);
     }
 
     #[test]
@@ -623,10 +636,10 @@ mod tests {
             area: Rect::from_corners(Vec2::ZERO, Vec2::new(1000.0, 4000.0)),
             ..OrthographicProjection::default_3d()
         });
-        assert_eq!(light_disc_radius(&projection, 1000.0, 10.0, 2.0), Some(5.0));
+        assert_eq!(light_disc_radius(&projection, 1000.0, 10.0, 2.0), Some(3.0));
         assert_eq!(
             light_disc_radius(&projection, 1000.0, 9000.0, 2.0),
-            Some(5.0)
+            Some(3.0)
         );
     }
 
