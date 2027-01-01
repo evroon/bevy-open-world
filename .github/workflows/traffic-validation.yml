@@ -2,7 +2,7 @@ name: Traffic validation
 
 on:
   push:
-    branches: [automatic-engine, traffic-validation-work]
+    branches: [automatic-engine, traffic-validation-work, fixture-validation-work]
     paths:
       - .github/workflows/traffic-validation.yml
       - crates/bevy-osm/src/traffic.rs
@@ -11,12 +11,25 @@ on:
       - examples/osm.rs
       - examples/adsb.rs
       - crates/bevy-osm/tests/scene.golden
+      - crates/bevy-osm/tests/make_scene_fixture.py
 
 permissions:
   contents: read
 
 jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 crates/bevy-osm/tests/make_scene_fixture.py "$RUNNER_TEMP/scene.pbf"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scene-fixture
+          path: ${{ runner.temp }}/scene.pbf
+          if-no-files-found: error
+
   format:
+    if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -34,6 +47,7 @@ jobs:
           path: format.patch
 
   visual:
+    if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -113,6 +127,7 @@ jobs:
           if-no-files-found: warn
 
   golden:
+    if: github.ref_name != 'fixture-validation-work'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
