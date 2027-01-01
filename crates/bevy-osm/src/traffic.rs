@@ -339,6 +339,19 @@ fn closest_point_on_edge(edge: &Edge, position: Vec3) -> Vec3 {
     start + direction * progress
 }
 
+fn position_in_view(camera: &Camera, transform: &GlobalTransform, position: Vec3, margin: f32) -> bool {
+    camera
+        .world_to_viewport(transform, position)
+        .is_ok_and(|point| {
+            camera.logical_viewport_size().is_some_and(|size| {
+                point.x >= -size.x * margin
+                    && point.y >= -size.y * margin
+                    && point.x < size.x * (1.0 + margin)
+                    && point.y < size.y * (1.0 + margin)
+            })
+        })
+}
+
 fn vehicle_candidates(
     graph: &TrafficGraph,
     camera_position: Vec3,
@@ -361,15 +374,8 @@ fn vehicle_candidates(
     ids.sort_unstable_by_key(|id| {
         let edge = graph.edges[id];
         let midpoint = (edge.start + edge.end) * 0.5;
-        let visible = view.is_some_and(|(camera, transform)| {
-            camera
-                .world_to_viewport(transform, midpoint)
-                .is_ok_and(|point| {
-                    camera.logical_viewport_size().is_some_and(|size| {
-                        point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
-                    })
-                })
-        });
+        let visible = view
+            .is_some_and(|(camera, transform)| position_in_view(camera, transform, midpoint, 0.0));
         (
             !visible,
             traffic_band(camera_position, midpoint),
@@ -431,6 +437,8 @@ fn spawn_vehicles(
     let mut present: HashMap<EdgeId, Vec<f32>> = HashMap::new();
     let mut count = 0;
     let mut band_counts = [0; BAND_LIMITS.len()];
+    let mut visible_counts = [0; BAND_LIMITS.len()];
+    let mut offscreen: [Vec<Entity>; BAND_LIMITS.len()] = std::array::from_fn(|_| Vec::new());
     for (entity, vehicle, transform) in &vehicles {
         let Some(band) = traffic_band(camera_position, transform.translation()) else {
             commands.entity(entity).despawn();
@@ -446,21 +454,26 @@ fn spawn_vehicles(
             .push(vehicle.progress);
         count += 1;
         band_counts[band] += 1;
+        if camera.logical_viewport_size().is_none()
+            || position_in_view(camera, camera_transform, transform.translation(), 0.1)
+        {
+            visible_counts[band] += 1;
+        } else {
+            offscreen[band].push(entity);
+        }
     }
-    let projected = vehicles
-        .iter()
-        .filter(|(_, _, transform)| {
-            camera
-                .world_to_viewport(camera_transform, transform.translation())
-                .is_ok_and(|point| {
-                    camera.logical_viewport_size().is_some_and(|size| {
-                        point.x >= 0.0 && point.y >= 0.0 && point.x < size.x && point.y < size.y
-                    })
-                })
-        })
-        .count();
-    debug!("Traffic vehicles: {count} in range, {projected} projected on screen");
-    if count >= MAX_VEHICLES {
+    for entities in &mut offscreen {
+        entities.sort_unstable();
+    }
+    let mut candidate_counts = band_counts;
+    for band in 0..BAND_LIMITS.len() {
+        let desired_visible = BAND_LIMITS[band].1 * 3 / 4;
+        let replaceable = desired_visible
+            .saturating_sub(visible_counts[band])
+            .min(offscreen[band].len());
+        candidate_counts[band] -= replaceable;
+    }
+    if count >= MAX_VEHICLES && candidate_counts == band_counts {
         return;
     }
     let ids = vehicle_candidates(
@@ -468,14 +481,30 @@ fn spawn_vehicles(
         camera_position,
         Some((camera, camera_transform)),
         &present,
-        band_counts,
+        candidate_counts,
     );
     let before = count;
     for (id, progress) in ids {
-        if count >= MAX_VEHICLES {
-            break;
-        }
         let edge = graph.edges[&id];
+        let band = traffic_band(camera_position, vehicle_position(&edge, progress))
+            .expect("candidate is within traffic range");
+        let in_view = position_in_view(
+            camera,
+            camera_transform,
+            vehicle_position(&edge, progress),
+            0.0,
+        );
+        if band_counts[band] >= BAND_LIMITS[band].1 || count >= MAX_VEHICLES {
+            if !in_view || visible_counts[band] >= BAND_LIMITS[band].1 * 3 / 4 {
+                continue;
+            }
+            let Some(entity) = offscreen[band].pop() else {
+                continue;
+            };
+            commands.entity(entity).despawn();
+            band_counts[band] -= 1;
+            count -= 1;
+        }
         let seed = edge_seed(id).wrapping_add(progress.to_bits().wrapping_mul(0x9e37_79b1));
         let (width, height, length, color, roof_color) = match id.0.kind {
             TrafficKind::Rail => (3.0, 3.2, 20.0, 0, 2),
@@ -596,6 +625,10 @@ fn spawn_vehicles(
                 marker,
             ],
         });
+        band_counts[band] += 1;
+        if in_view {
+            visible_counts[band] += 1;
+        }
         count += 1;
     }
     debug!(
@@ -1446,6 +1479,65 @@ mod tests {
                 .iter()
                 .all(|(_, progress)| *progress != candidates[1].1)
         );
+    }
+
+    #[test]
+    fn newly_visible_roads_can_replace_offscreen_traffic_in_a_full_band() {
+        let edge = |start: Vec3, end: Vec3| Edge {
+            id: EdgeId(
+                Node::new(start, 0, TrafficKind::Road),
+                Node::new(end, 0, TrafficKind::Road),
+            ),
+            start,
+            end,
+            speed: 10.0,
+            airport: false,
+        };
+        let behind = edge(Vec3::new(-50.0, 0.0, 100.0), Vec3::new(50.0, 0.0, 100.0));
+        let ahead = edge(Vec3::new(-50.0, 0.0, -100.0), Vec3::new(50.0, 0.0, -100.0));
+        let mut graph = TrafficGraph::default();
+        graph.edges.insert(behind.id, behind);
+        graph.edges.insert(ahead.id, ahead);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(graph)
+            .add_systems(Startup, setup_vehicles)
+            .add_systems(Update, spawn_vehicles);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: PerspectiveProjection::default().get_clip_from_view(),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(1920, 1080),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            GlobalTransform::IDENTITY,
+        ));
+        for _ in 0..BAND_LIMITS[0].1 {
+            app.world_mut().spawn((
+                Vehicle {
+                    edge: behind.id,
+                    progress: 0.5,
+                    hops: 0,
+                    width: 1.8,
+                    pending_time: 0.0,
+                    visuals: [Entity::PLACEHOLDER; 7],
+                },
+                GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 100.0)),
+            ));
+        }
+        app.update();
+        let world = app.world_mut();
+        let mut vehicles = world.query::<&Vehicle>();
+        assert_eq!(vehicles.iter(world).count(), BAND_LIMITS[0].1);
+        assert!(vehicles.iter(world).any(|vehicle| vehicle.edge == ahead.id));
     }
 
     #[test]
