@@ -654,8 +654,8 @@ fn update_vehicle_visibility(
         if in_range && !matches!(lighting, TrafficLighting::Day) && !paired {
             for entity in &vehicle.visuals[4..6] {
                 if let Ok(mut light_transform) = light_transforms.get_mut(*entity) {
-                    light_transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
-                    light_transform.scale.y = (world_per_pixel * 8.34).max(1.0);
+                    light_transform.scale.x = vehicle.width.max(world_per_pixel * 10.0);
+                    light_transform.scale.y = (world_per_pixel * 16.67).max(1.0);
                     light_transform.rotation =
                         transform.rotation().inverse() * camera_transform.rotation();
                 }

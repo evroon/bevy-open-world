@@ -201,7 +201,7 @@ fn main() {
                 textured_buildings: true,
                 textured_surfaces: true,
                 buildings_visible: !traffic_closeup || traffic_showcase,
-                lights_visible: night || location == Location::LondonCityAirport,
+                lights_visible: !traffic_far && (night || location == Location::LondonCityAirport),
                 location,
                 ui_visible: false,
                 strokes_visible: true,
