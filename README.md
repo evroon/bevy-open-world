@@ -30,7 +30,8 @@ one-way restrictions and class-based speeds; roads without a direction tag are t
 Airport service traffic appears where airport areas and suitable service roads are mapped. Vehicle
 geometry is hidden at night, while emissive front and rear lights use distance-dependent detail.
 Use `--traffic-closeup` with an OSM screenshot location to frame and freeze a nearby surface vehicle;
-the diagnostic hides buildings to avoid obscuring it.
+the diagnostic hides buildings to avoid obscuring it. Use `--traffic-closeup-far` to inspect
+distance-based light detail.
 It uses OSM land-cover, land-use, and airport polygons to color the terrain by default. Disable
 **Vector ground** in the OSM controls to use the selected raster tile source instead.
 The supplied 3D cameras use screen-space water reflections with the atmosphere as an environment

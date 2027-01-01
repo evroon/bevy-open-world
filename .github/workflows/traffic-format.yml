@@ -50,6 +50,10 @@ jobs:
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/day.jpg"
           xvfb-run -a target/debug/osm-screenshot --location monaco --traffic-closeup --night \
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/night.jpg"
+          xvfb-run -a target/debug/osm-screenshot --location monaco --traffic-closeup-far --night \
+            --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/night-far.jpg"
+          xvfb-run -a target/debug/osm-screenshot --location london-city --traffic-closeup \
+            --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/twilight.jpg"
           xvfb-run -a target/debug/osm-screenshot --location gibraltar \
             --settle-seconds 3 --output "$RUNNER_TEMP/traffic-visual/gibraltar.jpg"
       - uses: actions/upload-artifact@v4

@@ -53,13 +53,17 @@ struct Options {
     night: bool,
     adsb_csv: Option<PathBuf>,
     traffic_closeup: bool,
+    traffic_far: bool,
 }
 
 #[derive(Resource)]
 struct NightMode(bool);
 
 #[derive(Resource)]
-struct TrafficCloseup(bool);
+struct TrafficCloseup {
+    enabled: bool,
+    far: bool,
+}
 
 #[derive(Resource)]
 struct ScreenshotOptions {
@@ -89,11 +93,15 @@ fn main() {
         night,
         adsb_csv,
         traffic_closeup,
+        traffic_far,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
-    app.insert_resource(TrafficCloseup(traffic_closeup));
+    app.insert_resource(TrafficCloseup {
+        enabled: traffic_closeup,
+        far: traffic_far,
+    });
     if night {
         app.insert_resource(TrafficLighting::Night);
     } else if location == Location::LondonCityAirport {
@@ -222,6 +230,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     let mut night = false;
     let mut adsb_csv = None;
     let mut traffic_closeup = false;
+    let mut traffic_far = false;
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
@@ -231,7 +240,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe|gibraltar] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
-                     [--adsb-csv PATH] [--traffic-closeup]"
+                     [--adsb-csv PATH] [--traffic-closeup|--traffic-closeup-far]"
                 );
                 process::exit(0);
             }
@@ -264,6 +273,10 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
             }
             "--night" => night = true,
             "--traffic-closeup" => traffic_closeup = true,
+            "--traffic-closeup-far" => {
+                traffic_closeup = true;
+                traffic_far = true;
+            }
             "--adsb-csv" => {
                 adsb_csv = Some(PathBuf::from(
                     args.next()
@@ -330,6 +343,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
         night,
         adsb_csv,
         traffic_closeup,
+        traffic_far,
     })
 }
 
@@ -413,7 +427,7 @@ fn focus_traffic_camera(
     mut cameras: Query<&mut Transform, With<Camera3d>>,
     mut time: ResMut<Time<Virtual>>,
 ) {
-    if !closeup.0 {
+    if !closeup.enabled {
         return;
     }
     let Some((entity, vehicle)) = focused
@@ -461,8 +475,12 @@ fn spawn_camera(
             ..OrthographicProjection::default_3d()
         })
     };
-    let (target, offset, projection) = if closeup.0 {
-        (Vec3::ZERO, Vec3::new(0.0, 100.0, 100.0), overview(40.0))
+    let (target, offset, projection) = if closeup.enabled {
+        (
+            Vec3::ZERO,
+            Vec3::new(0.0, 100.0, 100.0),
+            overview(if closeup.far { 4_000.0 } else { 40.0 }),
+        )
     } else {
         match config.location {
             Location::London if history.is_some() => (
@@ -888,5 +906,15 @@ mod tests {
             .into_iter()
             .map(str::to_owned);
         assert!(parse_args_from(args).is_err());
+    }
+
+    #[test]
+    fn far_traffic_view_enables_closeup_and_requires_osm() {
+        let options = parse_args_from(["--traffic-closeup-far"].map(str::to_owned)).unwrap();
+        assert!(options.traffic_closeup && options.traffic_far);
+        assert!(parse_args_from(
+            ["--scene", "simple", "--traffic-closeup-far"].map(str::to_owned)
+        )
+        .is_err());
     }
 }
