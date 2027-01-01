@@ -16,6 +16,7 @@ pub mod schema;
 pub mod tag;
 mod texture;
 pub mod theme;
+pub mod traffic;
 pub mod ui;
 pub mod vector;
 pub mod water;
@@ -62,6 +63,7 @@ impl Plugin for OSMPlugin {
         if !app.is_plugin_added::<WaterMaterialPlugin>() {
             app.add_plugins(WaterMaterialPlugin);
         }
+        app.add_plugins(traffic::TrafficPlugin);
         app.init_resource::<MapMaterialHandle>()
             .init_resource::<water::MapWaterMaterial>()
             .init_resource::<MapMeshHandle>()

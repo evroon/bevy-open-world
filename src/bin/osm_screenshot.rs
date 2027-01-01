@@ -33,6 +33,7 @@ use bevy_osm::{
     load_data::{ComputeVectorTile, OSMBuilding},
     location::Location,
     material::MapMaterialHandle,
+    traffic::TrafficLighting,
 };
 use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
 
@@ -87,6 +88,11 @@ fn main() {
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
+    if night {
+        app.insert_resource(TrafficLighting::Night);
+    } else if location == Location::LondonCityAirport {
+        app.insert_resource(TrafficLighting::Twilight);
+    }
     if location == Location::Europe {
         app.insert_resource(RootTileRadius(3))
             .insert_resource(RootTileZoom(4));

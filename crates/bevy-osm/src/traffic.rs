@@ -1,0 +1,665 @@
+//! Surface traffic route information extracted from vector tiles.
+
+use bevy::prelude::*;
+use bevy_terrain::quadtree::{ChunkLoaded, QuadTreeNodeComponent};
+use geo::Contains;
+use lyon::math::Point;
+use std::collections::HashMap;
+
+use crate::{
+    assets::mvt::MVTAsset,
+    cache::MAX_VECTOR_TILE_ZOOM,
+    chunk::Chunk,
+    load_data::get_elevation_for_chunk,
+    schema::layer::OMTLayer,
+    tag::Tag,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum TrafficKind {
+    Road,
+    Rail,
+    Ferry,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    Both,
+    Forward,
+    Reverse,
+}
+
+#[derive(Clone, Debug)]
+pub struct TrafficLine {
+    pub points: Vec<Vec2>,
+    pub kind: TrafficKind,
+    pub direction: Direction,
+    pub speed: f32,
+    pub layer: i8,
+    pub service: bool,
+    pub restricted: bool,
+}
+
+fn tag<'a>(tags: &'a [Tag], key: &str) -> Option<&'a str> {
+    tags.iter().find(|tag| tag.key == key).map(|tag| tag.val.as_str())
+}
+
+pub fn traffic_line(tags: &[Tag], layer: &OMTLayer, points: &[Point]) -> Option<TrafficLine> {
+    if *layer != OMTLayer::Transportation || points.len() < 2 {
+        return None;
+    }
+    if matches!(tag(tags, "access"), Some("no"))
+        || matches!(tag(tags, "motor_vehicle"), Some("no"))
+        || matches!(tag(tags, "brunnel"), Some("tunnel"))
+        || matches!(tag(tags, "tunnel"), Some("yes" | "1" | "true"))
+    {
+        return None;
+    }
+    let class = tag(tags, "class")?;
+    let (kind, default_kmh) = match class {
+        "motorway" => (TrafficKind::Road, 110.0),
+        "trunk" => (TrafficKind::Road, 90.0),
+        "primary" => (TrafficKind::Road, 70.0),
+        "secondary" => (TrafficKind::Road, 60.0),
+        "tertiary" => (TrafficKind::Road, 50.0),
+        "minor" => (TrafficKind::Road, 35.0),
+        "service" => (TrafficKind::Road, 20.0),
+        "track" => (TrafficKind::Road, 15.0),
+        "rail" => (TrafficKind::Rail, 80.0),
+        "ferry" => (TrafficKind::Ferry, 25.0),
+        _ => return None,
+    };
+    let direction = match tag(tags, "oneway") {
+        Some("-1" | "reverse") => Direction::Reverse,
+        Some("1" | "yes" | "true") => Direction::Forward,
+        Some("0" | "no" | "false") => Direction::Both,
+        _ if tag(tags, "junction") == Some("roundabout") => Direction::Forward,
+        _ => Direction::Both,
+    };
+    let speed = tag(tags, "maxspeed")
+        .and_then(parse_speed_kmh)
+        .unwrap_or(default_kmh)
+        / 3.6;
+    let layer = tag(tags, "layer").and_then(|value| value.parse().ok())
+        .unwrap_or(if tag(tags, "brunnel") == Some("bridge") { 1 } else { 0 });
+    Some(TrafficLine {
+        points: points.iter().map(|point| Vec2::new(point.x, point.y)).collect(),
+        kind,
+        direction,
+        speed,
+        layer,
+        service: class == "service",
+        restricted: tag(tags, "access") == Some("private"),
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct Node {
+    x: i32,
+    z: i32,
+    layer: i8,
+    kind: TrafficKind,
+}
+
+impl Node {
+    fn new(position: Vec3, layer: i8, kind: TrafficKind) -> Self {
+        Self {
+            x: (position.x * 2.0).round() as i32,
+            z: (position.z * 2.0).round() as i32,
+            layer,
+            kind,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct EdgeId(Node, Node);
+
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    id: EdgeId,
+    start: Vec3,
+    end: Vec3,
+    speed: f32,
+    airport: bool,
+}
+
+#[derive(Component, Default)]
+struct TrafficTile(Vec<Edge>);
+
+#[derive(Resource, Default)]
+struct TrafficGraph {
+    edges: HashMap<EdgeId, Edge>,
+    outgoing: HashMap<Node, Vec<EdgeId>>,
+}
+
+/// Override the sun-based lighting state for fixed-time scenes.
+#[derive(Resource, Clone, Copy)]
+pub enum TrafficLighting {
+    Day,
+    Twilight,
+    Night,
+}
+
+pub struct TrafficPlugin;
+
+impl Plugin for TrafficPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<TrafficGraph>()
+            .add_systems(Startup, setup_vehicles)
+            .add_systems(
+                Update,
+                (collect_traffic_tiles, rebuild_traffic_graph, spawn_vehicles, move_vehicles).chain(),
+            )
+            .add_systems(PostUpdate, update_vehicle_visibility.after(TransformSystems::Propagate));
+    }
+}
+
+const MAX_VEHICLES: usize = 512;
+
+#[derive(Resource)]
+struct VehicleAssets {
+    body: Handle<Mesh>,
+    roof: Handle<Mesh>,
+    paired_lights: Handle<Mesh>,
+    single_light: Handle<Mesh>,
+    colors: Vec<Handle<StandardMaterial>>,
+    front: Handle<StandardMaterial>,
+    back: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct Vehicle {
+    edge: EdgeId,
+    progress: f32,
+    hops: u32,
+    width: f32,
+    visuals: [Entity; 6],
+}
+
+fn setup_vehicles(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let body = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let mut roof = Mesh::from(Cuboid::new(1.0, 1.0, 1.0));
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(vertices)) =
+        roof.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for vertex in vertices {
+            if vertex[1] > 0.0 {
+                vertex[0] *= 0.75;
+                vertex[2] *= 0.65;
+            }
+        }
+    }
+    roof.duplicate_vertices();
+    roof.compute_flat_normals();
+    let light = Mesh::from(Cuboid::new(0.3, 0.18, 0.08));
+    let mut pair = light.clone().translated_by(Vec3::X * -0.36);
+    pair.merge(&light.clone().translated_by(Vec3::X * 0.36))
+        .expect("matching vehicle light meshes");
+    let colors = [
+        Color::srgb(0.85, 0.85, 0.82),
+        Color::srgb(0.12, 0.12, 0.13),
+        Color::srgb(0.45, 0.47, 0.49),
+        Color::srgb(0.14, 0.24, 0.42),
+        Color::srgb(0.56, 0.07, 0.06),
+        Color::srgb(0.86, 0.68, 0.12),
+    ].into_iter().map(|base_color| materials.add(StandardMaterial {
+        base_color,
+        perceptual_roughness: 0.7,
+        ..default()
+    })).collect();
+    let front = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        emissive: LinearRgba::rgb(20.0, 20.0, 17.0),
+        unlit: true,
+        ..default()
+    });
+    let back = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.02, 0.01),
+        emissive: LinearRgba::rgb(20.0, 0.02, 0.01),
+        unlit: true,
+        ..default()
+    });
+    commands.insert_resource(VehicleAssets {
+        body,
+        roof: meshes.add(roof),
+        paired_lights: meshes.add(pair),
+        single_light: meshes.add(light),
+        colors,
+        front,
+        back,
+    });
+}
+
+fn edge_seed(id: EdgeId) -> u32 {
+    let mut value = (id.0.x as u32).wrapping_mul(0x9e37_79b1)
+        ^ (id.0.z as u32).wrapping_mul(0x85eb_ca6b)
+        ^ (id.1.x as u32).wrapping_mul(0xc2b2_ae35)
+        ^ (id.1.z as u32).wrapping_mul(0x27d4_eb2f);
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7feb_352d);
+    value ^ (value >> 15)
+}
+
+fn spawn_vehicles(
+    mut commands: Commands,
+    graph: Res<TrafficGraph>,
+    assets: Res<VehicleAssets>,
+    time: Res<Time>,
+    mut elapsed: Local<f32>,
+    vehicles: Query<&Vehicle>,
+) {
+    *elapsed += time.delta_secs();
+    if !graph.is_changed() && *elapsed < 2.0 {
+        return;
+    }
+    *elapsed = 0.0;
+    let mut present: std::collections::HashSet<_> = vehicles.iter().map(|v| v.edge).collect();
+    let mut ids: Vec<_> = graph.edges.keys().copied().collect();
+    ids.sort_unstable_by_key(|id| edge_seed(*id));
+    let mut count = vehicles.iter().count();
+    for id in ids {
+        if count >= MAX_VEHICLES {
+            break;
+        }
+        let edge = graph.edges[&id];
+        let length = edge.start.distance(edge.end);
+        let seed = edge_seed(id);
+        if present.contains(&id) || seed % 10_000 >= ((length / 150.0).min(1.0) * 10_000.0) as u32 {
+            continue;
+        }
+        let (width, height, length, color) = match id.0.kind {
+            TrafficKind::Rail => (3.0, 3.2, 20.0, 0),
+            TrafficKind::Ferry => (8.0, 4.0, 25.0, 0),
+            TrafficKind::Road if edge.airport => (2.1, 1.8, 4.8, 5),
+            TrafficKind::Road => match seed % 30 {
+                0 => (2.5, 3.0, 9.0, 4), // fire engine
+                1 => (2.1, 2.4, 5.5, 0), // ambulance
+                2 => (2.0, 1.5, 4.6, 3), // police car
+                3..=5 => (2.5, 3.4, 10.0, 0), // truck
+                6..=7 => (2.5, 3.0, 11.0, 5), // bus
+                _ => (1.8, 1.2, 4.2, (seed as usize / 31) % assets.colors.len()),
+            },
+        };
+        let root = commands.spawn((Transform::from_translation(edge.start), Visibility::Inherited)).id();
+        let body = commands.spawn((
+            Mesh3d(assets.body.clone()),
+            MeshMaterial3d(assets.colors[color].clone()),
+            Transform::from_xyz(0.0, height * 0.5, 0.0).with_scale(Vec3::new(width, height, length)),
+        )).id();
+        let roof = commands.spawn((
+            Mesh3d(assets.roof.clone()),
+            MeshMaterial3d(assets.colors[color].clone()),
+            Transform::from_xyz(0.0, height * 1.05, 0.0)
+                .with_scale(Vec3::new(width * 0.8, height * 0.5, length * 0.5)),
+        )).id();
+        let light = |commands: &mut Commands, mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, z| {
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_xyz(0.0, height * 0.55, z)
+                    .with_scale(Vec3::new(width, 1.0, 1.0)),
+                Visibility::Hidden,
+            )).id()
+        };
+        let front_pair = light(&mut commands, &assets.paired_lights, &assets.front, length * 0.5 + 0.05);
+        let back_pair = light(&mut commands, &assets.paired_lights, &assets.back, -length * 0.5 - 0.05);
+        let front_single = light(&mut commands, &assets.single_light, &assets.front, length * 0.5 + 0.05);
+        let back_single = light(&mut commands, &assets.single_light, &assets.back, -length * 0.5 - 0.05);
+        for child in [body, roof, front_pair, back_pair, front_single, back_single] {
+            commands.entity(root).add_child(child);
+        }
+        commands.entity(root).insert(Vehicle {
+            edge: id,
+            progress: (seed % 1000) as f32 / 1000.0,
+            hops: 0,
+            width,
+            visuals: [body, roof, front_pair, back_pair, front_single, back_single],
+        });
+        present.insert(id);
+        count += 1;
+    }
+}
+
+fn move_vehicles(
+    mut commands: Commands,
+    time: Res<Time>,
+    graph: Res<TrafficGraph>,
+    mut vehicles: Query<(Entity, &mut Vehicle, &mut Transform)>,
+) {
+    for (entity, mut vehicle, mut transform) in &mut vehicles {
+        let mut remaining = time.delta_secs();
+        let mut valid = true;
+        for _ in 0..32 {
+            let Some(edge) = graph.edges.get(&vehicle.edge) else {
+                valid = false;
+                break;
+            };
+            let length = edge.start.distance(edge.end);
+            let seconds = (1.0 - vehicle.progress) * length / edge.speed;
+            if remaining < seconds {
+                vehicle.progress += remaining * edge.speed / length;
+                break;
+            }
+            remaining -= seconds;
+            let Some(outgoing) = graph.outgoing.get(&edge.id.1) else {
+                valid = false;
+                break;
+            };
+            let reverse = EdgeId(edge.id.1, edge.id.0);
+            let alternatives: Vec<_> = outgoing.iter().copied().filter(|id| *id != reverse).collect();
+            let choices = if alternatives.is_empty() { outgoing.as_slice() } else { alternatives.as_slice() };
+            if choices.is_empty() {
+                valid = false;
+                break;
+            }
+            vehicle.hops += 1;
+            vehicle.edge = choices[(edge_seed(vehicle.edge).wrapping_add(vehicle.hops) as usize) % choices.len()];
+            vehicle.progress = 0.0;
+        }
+        if !valid {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if let Some(edge) = graph.edges.get(&vehicle.edge) {
+            transform.translation = edge.start.lerp(edge.end, vehicle.progress);
+            let direction = edge.end - edge.start;
+            transform.rotation = Quat::from_rotation_y(direction.x.atan2(direction.z));
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn update_vehicle_visibility(
+    override_lighting: Option<Res<TrafficLighting>>,
+    sun: Query<(&DirectionalLight, &GlobalTransform)>,
+    cameras: Query<(&Camera, &Projection, &GlobalTransform), With<Camera3d>>,
+    vehicles: Query<(&Vehicle, &GlobalTransform)>,
+    mut visibility: Query<&mut Visibility>,
+    mut light_transforms: Query<&mut Transform, Without<Vehicle>>,
+) {
+    let lighting = override_lighting.as_deref().copied().unwrap_or_else(|| {
+        let Some((light, transform)) = sun.iter().next() else {
+            return TrafficLighting::Day;
+        };
+        let elevation = (transform.rotation() * Vec3::Z).y;
+        if light.illuminance <= 0.0 || elevation < -0.104_528_46 {
+            TrafficLighting::Night
+        } else if elevation <= 0.0 {
+            TrafficLighting::Twilight
+        } else {
+            TrafficLighting::Day
+        }
+    });
+    let Some((camera, projection, camera_transform)) = cameras.iter().find(|(camera, _, _)| camera.is_active) else {
+        return;
+    };
+    let Some(viewport) = camera.logical_viewport_size() else {
+        return;
+    };
+    if viewport.y <= 0.0 {
+        return;
+    }
+    for (vehicle, transform) in &vehicles {
+        let depth = (transform.translation() - camera_transform.translation())
+            .dot(camera_transform.rotation() * -Vec3::Z).max(0.0);
+        let world_per_pixel = match projection {
+            Projection::Perspective(p) => 2.0 * depth * (p.fov * 0.5).tan() / viewport.y,
+            Projection::Orthographic(p) => p.area.height() / viewport.y,
+            Projection::Custom(_) => continue,
+        };
+        let paired = vehicle.width * 0.72 >= world_per_pixel * 2.0;
+        let geometry = !matches!(lighting, TrafficLighting::Night);
+        let lights = !matches!(lighting, TrafficLighting::Day);
+        let desired = [geometry, geometry, lights && paired, lights && paired, lights && !paired, lights && !paired];
+        for (entity, show) in vehicle.visuals.into_iter().zip(desired) {
+            if let Ok(mut value) = visibility.get_mut(entity) {
+                let new = if show { Visibility::Inherited } else { Visibility::Hidden };
+                if *value != new {
+                    *value = new;
+                }
+                if lights && !paired {
+                    for entity in &vehicle.visuals[4..] {
+                        if let Ok(mut transform) = light_transforms.get_mut(*entity) {
+                            transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
+                            transform.scale.y = (world_per_pixel * 8.34).max(1.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl TrafficGraph {
+    fn rebuild<'a>(&mut self, tiles: impl Iterator<Item = &'a TrafficTile>) {
+        self.edges.clear();
+        self.outgoing.clear();
+        for tile in tiles {
+            for edge in &tile.0 {
+                self.edges.entry(edge.id).or_insert(*edge);
+            }
+        }
+        for id in self.edges.keys() {
+            self.outgoing.entry(id.0).or_default().push(*id);
+        }
+        for edges in self.outgoing.values_mut() {
+            edges.sort_unstable();
+        }
+    }
+}
+
+// Clip buffered or overzoomed vector lines to the chunk that owns them.
+fn clip_segment(start: Vec2, end: Vec2) -> Option<(Vec2, Vec2)> {
+    let delta = end - start;
+    let mut lower: f32 = 0.0;
+    let mut upper: f32 = 1.0;
+    for (p, q) in [
+        (-delta.x, start.x + 0.5),
+        (delta.x, 0.5 - start.x),
+        (-delta.y, start.y + 0.5),
+        (delta.y, 0.5 - start.y),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                lower = lower.max(t);
+            } else {
+                upper = upper.min(t);
+            }
+            if lower > upper {
+                return None;
+            }
+        }
+    }
+    let a = start + lower * delta;
+    let b = start + upper * delta;
+    (a.distance_squared(b) > 1e-12).then_some((a, b))
+}
+
+fn tile_edges(
+    chunk: &Chunk,
+    rect: Rect,
+    heightmap: &Image,
+    lines: &[TrafficLine],
+    ground: &[crate::vector::GroundPolygon],
+) -> Vec<Edge> {
+    let overzoom = (chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
+    let factor = 1 << overzoom;
+    let offset = Vec2::new(
+        chunk.x.rem_euclid(factor) as f32,
+        chunk.y.rem_euclid(factor) as f32,
+    );
+    let remap = |point: Vec2| (point + Vec2::splat(0.5)) * factor as f32 - offset - Vec2::splat(0.5);
+    let world = |point: Vec2, kind: TrafficKind| {
+        let horizontal = rect.center() + point * rect.size();
+        let height = if kind == TrafficKind::Ferry {
+            0.0
+        } else {
+            get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)
+                .unwrap_or(0.0)
+        };
+        Vec3::new(horizontal.x, height + 1.0, horizontal.y)
+    };
+    let mut edges = Vec::new();
+    for line in lines {
+        for pair in line.points.windows(2) {
+            let midpoint = (pair[0] + pair[1]) * 0.5;
+            let airport = line.service && ground.iter().any(|area| {
+                area.layer == OMTLayer::Aeroway
+                    && matches!(tag(&area.tags, "class"), Some("aerodrome" | "apron"))
+                    && area.polygon.contains(&geo::Point::new(midpoint.x as f64, midpoint.y as f64))
+            });
+            if line.restricted && !airport {
+                continue;
+            }
+            let Some((a, b)) = clip_segment(remap(pair[0]), remap(pair[1])) else {
+                continue;
+            };
+            let start = world(a, line.kind);
+            let end = world(b, line.kind);
+            let from = Node::new(start, line.layer, line.kind);
+            let to = Node::new(end, line.layer, line.kind);
+            if from == to {
+                continue;
+            }
+            let forward = Edge { id: EdgeId(from, to), start, end, speed: line.speed, airport };
+            let reverse = Edge { id: EdgeId(to, from), start: end, end: start, ..forward };
+            match line.direction {
+                Direction::Forward => edges.push(forward),
+                Direction::Reverse => edges.push(reverse),
+                Direction::Both => edges.extend([forward, reverse]),
+            }
+        }
+    }
+    edges
+}
+
+fn collect_traffic_tiles(
+    mut commands: Commands,
+    chunks: Query<(Entity, &Chunk, &QuadTreeNodeComponent), (With<ChunkLoaded>, Without<TrafficTile>)>,
+    assets: Res<Assets<MVTAsset>>,
+    images: Res<Assets<Image>>,
+) {
+    for (entity, chunk, node) in &chunks {
+        let (Some(tile), Some(heightmap)) = (assets.get(&chunk.vector), images.get(&chunk.elevation)) else {
+            continue;
+        };
+        commands.entity(entity).insert(TrafficTile(tile_edges(
+            chunk, node.rect, heightmap, &tile.tile.traffic_lines, &tile.tile.ground,
+        )));
+    }
+}
+
+fn rebuild_traffic_graph(
+    mut graph: ResMut<TrafficGraph>,
+    tiles: Query<&TrafficTile>,
+    added: Query<(), Added<TrafficTile>>,
+    mut removed: RemovedComponents<TrafficTile>,
+) {
+    if !added.is_empty() || removed.read().next().is_some() {
+        graph.rebuild(tiles.iter());
+    }
+}
+
+fn parse_speed_kmh(value: &str) -> Option<f32> {
+    let mut parts = value.split_whitespace();
+    let value: f32 = parts.next()?.parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) | (Some("km/h" | "kmh" | "kph"), None) => Some(value),
+        (Some("mph"), None) => Some(value * 1.609_344),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lyon::math::point;
+
+    fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
+        values.iter().map(|(key, val)| Tag {
+            key: (*key).into(),
+            val: (*val).into(),
+        }).collect()
+    }
+
+    fn parse(values: &[(&str, &str)]) -> Option<TrafficLine> {
+        traffic_line(
+            &tags(values),
+            &OMTLayer::Transportation,
+            &[point(0.0, 0.0), point(0.1, 0.0)],
+        )
+    }
+
+    #[test]
+    fn direction_defaults_to_both_and_respects_explicit_values() {
+        assert_eq!(parse(&[("class", "minor")]).unwrap().direction, Direction::Both);
+        assert_eq!(parse(&[("class", "minor"), ("oneway", "-1")]).unwrap().direction, Direction::Reverse);
+        assert_eq!(parse(&[("class", "minor"), ("junction", "roundabout")]).unwrap().direction, Direction::Forward);
+        assert_eq!(parse(&[("class", "minor"), ("junction", "roundabout"), ("oneway", "no")]).unwrap().direction, Direction::Both);
+    }
+
+    #[test]
+    fn speeds_follow_class_or_tag() {
+        let motorway = parse(&[("class", "motorway")]).unwrap();
+        let service = parse(&[("class", "service")]).unwrap();
+        assert!(motorway.speed > service.speed);
+        let limited = parse(&[("class", "minor"), ("maxspeed", "30 mph")]).unwrap();
+        assert!((limited.speed - 13.4112).abs() < 0.001);
+    }
+
+    #[test]
+    fn only_supported_accessible_transport_routes_are_used() {
+        assert!(parse(&[("class", "ferry")]).is_some());
+        assert!(parse(&[("class", "path")]).is_none());
+        assert!(parse(&[("class", "minor_construction")]).is_none());
+        assert!(parse(&[("class", "minor"), ("tunnel", "yes")]).is_none());
+        assert!(parse(&[("class", "minor"), ("access", "no")]).is_none());
+    }
+
+    #[test]
+    fn clips_segments_to_the_owning_tile() {
+        let (a, b) = clip_segment(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)).unwrap();
+        assert_eq!(a, Vec2::new(-0.5, 0.0));
+        assert_eq!(b, Vec2::new(0.5, 0.0));
+        assert!(clip_segment(Vec2::new(1.0, 1.0), Vec2::new(2.0, 2.0)).is_none());
+    }
+
+    #[test]
+    fn graph_preserves_direction_and_separates_layers_and_modes() {
+        let a = Node::new(Vec3::ZERO, 0, TrafficKind::Road);
+        let b = Node::new(Vec3::X * 10.0, 0, TrafficKind::Road);
+        let elevated = Node::new(Vec3::X * 10.0, 1, TrafficKind::Road);
+        let rail = Node::new(Vec3::X * 10.0, 0, TrafficKind::Rail);
+        let edge = Edge {
+            id: EdgeId(a, b),
+            start: Vec3::ZERO,
+            end: Vec3::X * 10.0,
+            speed: 10.0,
+            airport: false,
+        };
+        let tile = TrafficTile(vec![edge, edge]);
+        let mut graph = TrafficGraph::default();
+        graph.rebuild(std::iter::once(&tile));
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(graph.outgoing[&a], vec![EdgeId(a, b)]);
+        assert!(!graph.outgoing.contains_key(&b));
+        assert_ne!(b, elevated);
+        assert_ne!(b, rail);
+        graph.rebuild(std::iter::empty());
+        assert!(graph.edges.is_empty());
+        assert!(graph.outgoing.is_empty());
+    }
+}

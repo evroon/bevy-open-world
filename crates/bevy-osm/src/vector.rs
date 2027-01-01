@@ -1,5 +1,6 @@
 use crate::schema::layer::OMTLayer;
 use crate::tag::Tag;
+use crate::traffic::{TrafficLine, traffic_line};
 use bevy::prelude::*;
 use geo::{Coord, MapCoords};
 use geo_types::{Geometry, LineString, Polygon};
@@ -44,6 +45,7 @@ pub struct VectorTile {
     pub ground: Vec<GroundPolygon>,
     pub ground_lines: Vec<GroundLine>,
     pub settlements: Vec<Settlement>,
+    pub traffic_lines: Vec<TrafficLine>,
 }
 
 pub fn parse_pbf(pbf_data: Vec<u8>) -> Result<VectorTile, ParserError> {
@@ -205,6 +207,9 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
                 let poly: Vec<Point2D<f32, UnknownUnit>> =
                     line_string.into_iter().map(transform_coord).collect();
                 if !poly.is_empty() {
+                    if let Some(line) = traffic_line(&tags, &layer_name, &poly) {
+                        tile.traffic_lines.push(line);
+                    }
                     tile.instructions
                         .push((tags.clone(), layer_name.clone(), poly));
                 }
@@ -214,6 +219,9 @@ fn process_layer(reader: &Reader, layer: &Layer, tile: &mut VectorTile) -> Resul
                     let poly: Vec<Point2D<f32, UnknownUnit>> =
                         polygon.into_iter().map(transform_coord).collect();
                     if !poly.is_empty() {
+                        if let Some(line) = traffic_line(&tags, &layer_name, &poly) {
+                            tile.traffic_lines.push(line);
+                        }
                         tile.instructions
                             .push((tags.clone(), layer_name.clone(), poly));
                     }
