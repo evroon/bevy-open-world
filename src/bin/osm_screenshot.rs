@@ -797,6 +797,12 @@ fn london_city_view() -> (Vec3, Vec3, Projection) {
     )
 }
 
+type TrafficCaptureInfo<'w, 's> = (
+    Res<'w, TrafficCloseup>,
+    Query<'w, 's, (), With<bevy_osm::traffic::TrafficVehicle>>,
+    Option<Res<'w, video::VideoCapture>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn capture_screenshot(
     time: Res<Time<Real>>,
@@ -814,11 +820,7 @@ fn capture_screenshot(
     materials: Res<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     history: Option<Res<HistoryDisplay>>,
-    traffic_info: (
-        Res<TrafficCloseup>,
-        Query<(), With<bevy_osm::traffic::TrafficVehicle>>,
-        Option<Res<video::VideoCapture>>,
-    ),
+    traffic_info: TrafficCaptureInfo,
 ) {
     let (closeup, traffic, video) = traffic_info;
     options.elapsed += time.delta();

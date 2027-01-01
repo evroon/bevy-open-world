@@ -2,13 +2,6 @@ name: Scenario videos
 
 on:
   workflow_dispatch:
-  push:
-    branches: [traffic-validation-work]
-    paths:
-      - .github/workflows/scenario-video-render.yml
-      - .github/workflows/scenario-videos.yml
-      - src/bin/osm_screenshot.rs
-      - src/bin/osm_screenshot/**
 
 permissions:
   contents: read

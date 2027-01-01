@@ -1,11 +1,8 @@
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Instant,
+use core::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use bevy::{
     prelude::*,
@@ -60,7 +57,7 @@ impl VideoCapture {
         history: Option<&mut HistoryDisplay>,
     ) {
         time.pause();
-        *strategy = TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(
+        *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / f64::from(FPS),
         ));
         if let Some(history) = history {
@@ -104,7 +101,6 @@ pub(super) fn capture_frame(
         return;
     };
     match video.phase {
-        Phase::NotStarted => {}
         Phase::Advance => {
             time.unpause();
             video.phase = Phase::Capture;
@@ -119,12 +115,10 @@ pub(super) fn capture_frame(
         }
         Phase::Pending if video.requested_at.elapsed() >= SCREENSHOT_TIMEOUT => {
             eprintln!("Timed out waiting for video frame {}", video.frame);
-            options
-                .failed
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            options.failed.store(true, Ordering::Relaxed);
             app_exit.write(AppExit::error());
         }
-        Phase::Pending => {}
+        Phase::NotStarted | Phase::Pending => {}
     }
 }
 
@@ -150,9 +144,7 @@ fn save_frame(
         });
     if let Err(error) = result {
         eprintln!("Could not save {}: {error}", output.display());
-        options
-            .failed
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
         return;
     }

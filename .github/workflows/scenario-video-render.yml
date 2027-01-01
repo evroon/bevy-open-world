@@ -28,13 +28,15 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache@v6
         with:
           path: |
-            ~/.cargo/registry/
-            ~/.cargo/git/
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
             target/
-          key: traffic-video-${{ runner.arch }}-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-osm-screenshots
       - name: Restore public map assets
         uses: actions/cache@v6
         with:
