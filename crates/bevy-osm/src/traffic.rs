@@ -1076,6 +1076,35 @@ mod tests {
         rows
     }
 
+    fn snapshot_vehicle_visual(world: &World, entity: Entity) -> String {
+        let mesh_handle = &world.get::<Mesh3d>(entity).expect("vehicle mesh").0;
+        let material_handle = &world
+            .get::<MeshMaterial3d<StandardMaterial>>(entity)
+            .expect("vehicle material")
+            .0;
+        let mesh = world.resource::<Assets<Mesh>>().get(mesh_handle).expect("vehicle mesh asset");
+        let material = world.resource::<Assets<StandardMaterial>>()
+            .get(material_handle).expect("vehicle material asset");
+        let local = world.get::<Transform>(entity).expect("vehicle visual transform");
+        let visibility = world.get::<Visibility>(entity).expect("vehicle visual visibility");
+        let color = material.base_color.to_linear();
+        let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("vehicle mesh positions") {
+            bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
+            _ => panic!("unexpected vehicle mesh positions"),
+        };
+        let vertices = positions
+            .iter()
+            .map(|position| format!("{:.3},{:.3},{:.3}", position[0], position[1], position[2]))
+            .collect::<Vec<_>>()
+            .join(";");
+        format!(
+            "{visibility:?}:{:.2},{:.2},{:.2}:{:.2},{:.2},{:.2}:{:.3},{:.3},{:.3}:{:.2},{:.2},{:.2}:{vertices}",
+            local.translation.x, local.translation.y, local.translation.z,
+            local.scale.x, local.scale.y, local.scale.z, color.red, color.green, color.blue,
+            material.emissive.red, material.emissive.green, material.emissive.blue,
+        )
+    }
+
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
         values
             .iter()
@@ -1243,31 +1272,17 @@ mod tests {
         let edge_hash = snapshot_hash(&edge_summary);
         edge_summary.truncate(12);
         let mut query = world.query::<(&Vehicle, &Transform)>();
-        let mut vehicle_visuals: Vec<_> = query.iter(world).map(|(vehicle, transform)| {
-            let children = vehicle.visuals.iter().map(|entity| {
-                let mesh_handle = &world.get::<Mesh3d>(*entity).expect("vehicle mesh").0;
-                let material_handle = &world.get::<MeshMaterial3d<StandardMaterial>>(*entity)
-                    .expect("vehicle material").0;
-                let mesh = world.resource::<Assets<Mesh>>().get(mesh_handle).expect("vehicle mesh asset");
-                let material = world.resource::<Assets<StandardMaterial>>()
-                    .get(material_handle).expect("vehicle material asset");
-                let local = world.get::<Transform>(*entity).expect("vehicle visual transform");
-                let visibility = world.get::<Visibility>(*entity).expect("vehicle visual visibility");
-                let color = material.base_color.to_linear();
-                let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("vehicle mesh positions") {
-                    bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
-                    _ => panic!("unexpected vehicle mesh positions"),
-                };
-                format!("{visibility:?}:{:.2},{:.2},{:.2}:{:.2},{:.2},{:.2}:{:.3},{:.3},{:.3}:{:.2},{:.2},{:.2}:{}",
-                    local.translation.x, local.translation.y, local.translation.z,
-                    local.scale.x, local.scale.y, local.scale.z, color.red, color.green, color.blue,
-                    material.emissive.red, material.emissive.green, material.emissive.blue,
-                    positions.iter().map(|position| format!("{:.3},{:.3},{:.3}",
-                        position[0], position[1], position[2])).collect::<Vec<_>>().join(";"))
-            }).collect::<Vec<_>>().join("|");
-            format!("{:?}:{:.1}:{:.1}:{:.1}:{children}", vehicle.edge.0.kind,
-                transform.translation.x, transform.translation.y, transform.translation.z)
-        }).collect();
+        let mut vehicle_visuals: Vec<_> = query
+            .iter(world)
+            .map(|(vehicle, transform)| {
+                let children = vehicle.visuals.iter()
+                    .map(|entity| snapshot_vehicle_visual(world, *entity))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                format!("{:?}:{:.1}:{:.1}:{:.1}:{children}", vehicle.edge.0.kind,
+                    transform.translation.x, transform.translation.y, transform.translation.z)
+            })
+            .collect();
         vehicle_visuals.sort();
         let visual_hash = snapshot_hash(&vehicle_visuals);
         let mut vehicles: Vec<_> = query
