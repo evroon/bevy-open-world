@@ -3,7 +3,7 @@
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), supplied by
 [OpenFreeMap](https://openfreemap.org/). Elevation data is provided by
 [Mapterhorn](https://mapterhorn.com/).
-When an elevation tile is unavailable, the next available parent tile supplies coarser terrain.
+When an elevation tile is not found, the next available parent tile supplies coarser terrain.
 
 ## Monaco
 

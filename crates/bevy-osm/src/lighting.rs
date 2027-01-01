@@ -167,11 +167,14 @@ impl LightMeshes {
         };
         let radius_m = 15_000.0 / f32::from(rank.max(1)).sqrt();
         let radius = Vec2::splat(radius_m) / chunk.get_size_in_meters();
-        self.surfaces.entry(LightColor::Local).or_default().disc(
-            Vec3::new(point.x, height + 30.0, point.y),
-            Vec3::X * radius.x,
-            Vec3::Z * radius.y,
-        );
+        self.surfaces
+            .entry(LightColor::Settlement)
+            .or_default()
+            .disc(
+                Vec3::new(point.x, height + 2_500.0, point.y),
+                Vec3::X * radius.x,
+                Vec3::Z * radius.y,
+            );
     }
 
     fn ground_light(&mut self, color: LightColor, point: Vec2, chunk: &Chunk, heightmap: &Image) {

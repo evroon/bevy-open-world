@@ -109,6 +109,7 @@ pub enum LightColor {
     Motorway,
     Arterial,
     Local,
+    Settlement,
     Rail,
     RunwayCenter,
     RunwayEdge,

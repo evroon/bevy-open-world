@@ -446,6 +446,7 @@ impl FromWorld for MapMaterialHandle {
                     (LightColor::Motorway, LinearRgba::rgb(7.0, 4.5, 2.5)),
                     (LightColor::Arterial, LinearRgba::rgb(5.5, 3.0, 1.2)),
                     (LightColor::Local, LinearRgba::rgb(3.5, 1.4, 0.35)),
+                    (LightColor::Settlement, LinearRgba::rgb(400.0, 180.0, 55.0)),
                     (LightColor::Rail, LinearRgba::rgb(2.5, 3.0, 4.0)),
                     (LightColor::RunwayCenter, LinearRgba::rgb(8.0, 8.5, 9.0)),
                     (LightColor::RunwayEdge, LinearRgba::rgb(6.0, 6.5, 7.0)),

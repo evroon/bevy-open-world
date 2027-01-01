@@ -330,7 +330,11 @@ pub fn load_chunk(
         let mut computed_buildings: Vec<(Mesh, BuildingSurface)> = Vec::new();
         let mut lights = LightMeshes::default();
 
-        let water_mesh = crate::water::build_water_mesh(&mvt, &vector_chunk, &heightmap);
+        let water_mesh = if vector_chunk.z >= 9 {
+            crate::water::build_water_mesh(&mvt, &vector_chunk, &heightmap)
+        } else {
+            None
+        };
         let ground_image =
             vector_ground.then(|| crate::ground::build_ground_image(&mvt, &vector_chunk));
         if vector_chunk.z < 9 && lights_visible {
@@ -344,23 +348,23 @@ pub fn load_chunk(
             }
         }
         for (tags, layer, source_polygon) in &mvt.instructions {
+            if vector_chunk.z < 9 {
+                continue;
+            }
             let mut light_polygon = source_polygon.clone();
             remap_to_chunk(&mut light_polygon, &vector_chunk);
             let overzoom = (vector_chunk.z as u8).saturating_sub(MAX_VECTOR_TILE_ZOOM);
             let source_size = vector_chunk.get_size_in_meters() * (1 << overzoom) as f32;
-            if vector_chunk.z >= 9
-                && !redundant_airport_polygon(
-                    tags,
-                    layer,
-                    source_polygon,
-                    &mvt.instructions,
-                    source_size,
-                )
-            {
+            if !redundant_airport_polygon(
+                tags,
+                layer,
+                source_polygon,
+                &mvt.instructions,
+                source_size,
+            ) {
                 lights.path(tags, layer, &light_polygon, &vector_chunk, &heightmap);
             }
-            if vector_chunk.z >= 9
-                && *layer == crate::schema::layer::OMTLayer::Aeroway
+            if *layer == crate::schema::layer::OMTLayer::Aeroway
                 && tags
                     .iter()
                     .any(|tag| tag.key == "class" && tag.val == "apron")

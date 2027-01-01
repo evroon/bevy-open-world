@@ -18,6 +18,7 @@ use crate::{
 
 const SIZE: usize = 512;
 const BASE: [u8; 4] = [218, 217, 204, 255];
+const WATER: [u8; 4] = [55, 104, 135, 255];
 
 fn style(feature: &GroundPolygon) -> Option<(u8, [u8; 4])> {
     let class = feature
@@ -65,43 +66,15 @@ pub(crate) fn build_ground_image(tile: &VectorTile, chunk: &Chunk) -> Image {
     let y = chunk.y.rem_euclid(factor as i32) as f64;
     let mut tessellator = FillTessellator::new();
     for ((_, color), feature) in features {
-        let mut path = Path::builder();
-        for ring in std::iter::once(feature.polygon.exterior()).chain(feature.polygon.interiors()) {
-            if ring.0.len() < 4 {
-                continue;
-            }
-            let local = |coord: geo::Coord<f64>| {
-                point(
-                    (((coord.x + 0.5) * factor - x) * SIZE as f64) as f32,
-                    (((coord.y + 0.5) * factor - y) * SIZE as f64) as f32,
-                )
-            };
-            path.begin(local(ring.0[0]));
-            for coord in &ring.0[1..ring.0.len() - 1] {
-                path.line_to(local(*coord));
-            }
-            path.end(true);
-        }
-        let mut buffers = VertexBuffers::new();
-        if let Err(error) = tessellator.tessellate_path(
-            &path.build(),
-            &FillOptions::default(),
-            &mut BuffersBuilder::new(
-                &mut buffers,
-                VertexConstructor {
-                    color: Color::WHITE,
-                },
-            ),
-        ) {
-            warn!("Could not tessellate OSM ground polygon: {error}");
-            continue;
-        }
-        for triangle in buffers.indices.as_chunks::<3>().0 {
-            let a = Vec2::from_array(buffers.vertices[triangle[0] as usize].position);
-            let b = Vec2::from_array(buffers.vertices[triangle[1] as usize].position);
-            let c = Vec2::from_array(buffers.vertices[triangle[2] as usize].position);
-            rasterize_triangle(&mut pixels, [a, b, c], color);
-        }
+        paint_polygon(
+            &mut pixels,
+            &feature.polygon,
+            color,
+            factor,
+            x,
+            y,
+            &mut tessellator,
+        );
     }
     let mut stroke_tessellator = StrokeTessellator::new();
     for feature in &tile.ground_lines {
@@ -159,6 +132,10 @@ pub(crate) fn build_ground_image(tile: &VectorTile, chunk: &Chunk) -> Image {
             rasterize_triangle(&mut pixels, [a, b, c], [124, 127, 125, 255]);
         }
     }
+    // Keep terrain beneath water blue where elevation interpolation exposes it.
+    for polygon in &tile.water {
+        paint_polygon(&mut pixels, polygon, WATER, factor, x, y, &mut tessellator);
+    }
     let mut image = Image::new(
         Extent3d {
             width: SIZE as u32,
@@ -175,6 +152,54 @@ pub(crate) fn build_ground_image(tile: &VectorTile, chunk: &Chunk) -> Image {
         warn!("Could not generate OSM ground mipmaps");
     }
     image
+}
+
+fn paint_polygon(
+    pixels: &mut [u8],
+    polygon: &geo::Polygon<f64>,
+    color: [u8; 4],
+    factor: f64,
+    x: f64,
+    y: f64,
+    tessellator: &mut FillTessellator,
+) {
+    let local = |coord: geo::Coord<f64>| {
+        point(
+            (((coord.x + 0.5) * factor - x) * SIZE as f64) as f32,
+            (((coord.y + 0.5) * factor - y) * SIZE as f64) as f32,
+        )
+    };
+    let mut path = Path::builder();
+    for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+        if ring.0.len() < 4 {
+            continue;
+        }
+        path.begin(local(ring.0[0]));
+        for coord in &ring.0[1..ring.0.len() - 1] {
+            path.line_to(local(*coord));
+        }
+        path.end(true);
+    }
+    let mut buffers = VertexBuffers::new();
+    if let Err(error) = tessellator.tessellate_path(
+        &path.build(),
+        &FillOptions::default(),
+        &mut BuffersBuilder::new(
+            &mut buffers,
+            VertexConstructor {
+                color: Color::WHITE,
+            },
+        ),
+    ) {
+        warn!("Could not tessellate OSM ground polygon: {error}");
+        return;
+    }
+    for triangle in buffers.indices.as_chunks::<3>().0 {
+        let a = Vec2::from_array(buffers.vertices[triangle[0] as usize].position);
+        let b = Vec2::from_array(buffers.vertices[triangle[1] as usize].position);
+        let c = Vec2::from_array(buffers.vertices[triangle[2] as usize].position);
+        rasterize_triangle(pixels, [a, b, c], color);
+    }
 }
 
 fn rasterize_triangle(pixels: &mut [u8], [a, b, c]: [Vec2; 3], color: [u8; 4]) {
@@ -277,5 +302,43 @@ mod tests {
         let pixel = |x: usize, y: usize| &pixels[(y * SIZE + x) * 4..][..4];
         assert_eq!(pixel(256, 256), [124, 127, 125, 255]);
         assert_eq!(pixel(256, 200), BASE);
+    }
+
+    #[test]
+    fn water_underlay_preserves_islands() {
+        let tile = VectorTile {
+            water: vec![Polygon::new(
+                LineString::from(vec![
+                    (-0.5, -0.5),
+                    (0.5, -0.5),
+                    (0.5, 0.5),
+                    (-0.5, 0.5),
+                    (-0.5, -0.5),
+                ]),
+                vec![LineString::from(vec![
+                    (-0.1, -0.1),
+                    (0.1, -0.1),
+                    (0.1, 0.1),
+                    (-0.1, 0.1),
+                    (-0.1, -0.1),
+                ])],
+            )],
+            ..default()
+        };
+        let chunk = Chunk {
+            x: 8,
+            y: 5,
+            z: 4,
+            elevation_zoom: 4,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+        let pixels = build_ground_image(&tile, &chunk)
+            .data
+            .expect("ground pixels");
+        let pixel = |x: usize, y: usize| &pixels[(y * SIZE + x) * 4..][..4];
+        assert_eq!(pixel(40, 40), WATER);
+        assert_eq!(pixel(256, 256), BASE);
     }
 }
