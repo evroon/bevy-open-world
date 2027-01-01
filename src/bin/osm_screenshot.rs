@@ -912,9 +912,9 @@ mod tests {
     fn far_traffic_view_enables_closeup_and_requires_osm() {
         let options = parse_args_from(["--traffic-closeup-far"].map(str::to_owned)).unwrap();
         assert!(options.traffic_closeup && options.traffic_far);
-        assert!(parse_args_from(
-            ["--scene", "simple", "--traffic-closeup-far"].map(str::to_owned)
-        )
-        .is_err());
+        assert!(
+            parse_args_from(["--scene", "simple", "--traffic-closeup-far"].map(str::to_owned))
+                .is_err()
+        );
     }
 }
