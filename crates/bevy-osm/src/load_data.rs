@@ -260,6 +260,19 @@ fn overzoom_traffic_strokes(points: &[Point], chunk: &Chunk) -> Vec<Vec<Point>> 
     strokes
 }
 
+fn stroke_elevation(position: Vec3, heightmap: &Image, chunk: &Chunk, clipped: bool) -> f32 {
+    let sample = if clipped {
+        Vec3::new(
+            position.x.clamp(-0.5, 0.5),
+            position.y,
+            position.z.clamp(-0.5, 0.5),
+        )
+    } else {
+        position
+    };
+    get_elevation_for_chunk(sample, heightmap, chunk).unwrap_or(0.0) + 1.0
+}
+
 fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
     width * (1 << zoom.saturating_sub(MAX_VECTOR_TILE_ZOOM)) as f32
 }
@@ -398,9 +411,9 @@ pub fn load_chunk(
             if textured_surfaces && *layer == OMTLayer::Transportation && is_underground(tags) {
                 continue;
             }
-            let polygons = if vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM
-                && traffic_line(tags, layer, source_polygon).is_some()
-            {
+            let clipped_traffic = vector_chunk.z as u8 > MAX_VECTOR_TILE_ZOOM
+                && traffic_line(tags, layer, source_polygon).is_some();
+            let polygons = if clipped_traffic {
                 overzoom_traffic_strokes(source_polygon, &vector_chunk)
             } else {
                 let mut polygon = source_polygon.clone();
@@ -441,13 +454,12 @@ pub fn load_chunk(
                             mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
                         {
                             for position in positions {
-                                position[1] = get_elevation_for_chunk(
+                                position[1] = stroke_elevation(
                                     Vec3::new(position[0], 0.0, position[2]),
                                     &heightmap,
                                     &vector_chunk,
-                                )
-                                .unwrap_or(0.0)
-                                    + 1.0;
+                                    clipped_traffic,
+                                );
                             }
                         }
                         if let Some(index) = road {
@@ -770,6 +782,10 @@ pub fn handle_vector_tasks(
 #[cfg(test)]
 mod material_tests {
     use super::*;
+    use bevy::{
+        asset::RenderAssetUsages,
+        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    };
     use lyon::math::point;
 
     #[test]
@@ -795,6 +811,32 @@ mod material_tests {
         );
         chunk.y += 1;
         assert!(overzoom_traffic_strokes(&line, &chunk).is_empty());
+    }
+
+    #[test]
+    fn clipped_stroke_vertices_sample_the_edge_elevation() {
+        let chunk = Chunk {
+            x: 2,
+            y: 2,
+            z: 15,
+            elevation_zoom: 12,
+            elevation: Handle::default(),
+            raster: Handle::default(),
+            vector: Handle::default(),
+        };
+        let heightmap = Image::new_fill(
+            Extent3d {
+                width: 512,
+                height: 512,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[128, 42, 128, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let height = stroke_elevation(Vec3::new(0.51, 0.0, 0.0), &heightmap, &chunk, true);
+        assert!((height - 43.5).abs() < 0.01);
     }
 
     #[test]

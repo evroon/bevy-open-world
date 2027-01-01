@@ -2,6 +2,8 @@ name: Scenario videos
 
 on:
   workflow_dispatch:
+  push:
+    branches: [traffic-validation-work]
 
 permissions:
   contents: read
