@@ -177,14 +177,14 @@ impl Plugin for TrafficPlugin {
     }
 }
 
-const MAX_VEHICLES: usize = 2048;
+const MAX_VEHICLES: usize = 4096;
 const MAX_SEGMENTS: usize = 50_000;
 const TRAFFIC_RANGE: f32 = 15_000.0;
 const BAND_LIMITS: [(f32, usize); 5] = [
-    (500.0, 384),
-    (2_000.0, 512),
-    (5_000.0, 512),
-    (10_000.0, 384),
+    (500.0, 768),
+    (2_000.0, 1536),
+    (5_000.0, 1024),
+    (10_000.0, 512),
     (TRAFFIC_RANGE, 256),
 ];
 
@@ -307,7 +307,7 @@ fn segment_id(id: EdgeId) -> EdgeId {
 
 fn vehicle_spacing(kind: TrafficKind) -> f32 {
     match kind {
-        TrafficKind::Road => 30.0,
+        TrafficKind::Road => 20.0,
         TrafficKind::Rail | TrafficKind::Ferry => 300.0,
     }
 }
@@ -908,12 +908,12 @@ fn tile_edges(
         let horizontal = rect.center() + point * rect.size();
         let height = get_elevation_for_chunk(Vec3::new(point.x, 0.0, point.y), heightmap, chunk)?;
         // Chunk transforms add one meter; road and water meshes add one and two more.
-        let surface_offset = if kind == TrafficKind::Ferry {
-            3.0
-        } else {
-            2.0
-        };
-        Some(Vec3::new(horizontal.x, height + surface_offset, horizontal.y))
+        let surface_offset = if kind == TrafficKind::Ferry { 3.0 } else { 2.0 };
+        Some(Vec3::new(
+            horizontal.x,
+            height + surface_offset,
+            horizontal.y,
+        ))
     };
     let mut edges = Vec::new();
     for line in lines {
@@ -1092,8 +1092,12 @@ mod tests {
     }
 
     fn snapshot_meshes<T: Component>(world: &mut World) -> Vec<String> {
-        let mut query = world
-            .query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility, &GlobalTransform), With<T>>();
+        let mut query = world.query_filtered::<(
+            &Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &Visibility,
+            &GlobalTransform,
+        ), With<T>>();
         let mut rows: Vec<_> = query
             .iter(world)
             .map(|(mesh, material, visibility, transform)| {
@@ -1365,7 +1369,12 @@ mod tests {
             );
         }
         for edge in graph.edges.values() {
-            let expected = road_height + if edge.id.0.kind == TrafficKind::Ferry { 1.0 } else { 0.0 };
+            let expected = road_height
+                + if edge.id.0.kind == TrafficKind::Ferry {
+                    1.0
+                } else {
+                    0.0
+                };
             assert!((edge.start.y - expected).abs() < 0.01);
             assert!((edge.end.y - expected).abs() < 0.01);
         }
@@ -1499,10 +1508,10 @@ mod tests {
         );
         let candidates =
             vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
-        assert_eq!(candidates.len(), 4);
+        assert_eq!(candidates.len(), 6);
         let existing = HashMap::from([(id, vec![candidates[1].1])]);
         let remaining = vehicle_candidates(&graph, Vec3::ZERO, None, &existing, [1, 0, 0, 0, 0]);
-        assert_eq!(remaining.len(), 3);
+        assert_eq!(remaining.len(), 5);
         assert!(
             remaining
                 .iter()
