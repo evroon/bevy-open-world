@@ -312,6 +312,15 @@ fn vehicle_spacing(kind: TrafficKind) -> f32 {
     }
 }
 
+fn vehicle_position(edge: &Edge, progress: f32) -> Vec3 {
+    let position = edge.start.lerp(edge.end, progress);
+    if edge.id.0.kind != TrafficKind::Road {
+        return position;
+    }
+    let direction = (edge.end - edge.start).xz().normalize_or_zero();
+    position + Vec3::new(direction.y, 0.0, -direction.x) * 1.25
+}
+
 fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
     let distance_squared = camera_position.distance_squared(position);
     BAND_LIMITS
@@ -340,7 +349,11 @@ fn vehicle_candidates(
         .edges
         .iter()
         .filter(|(_, edge)| {
-            traffic_band(camera_position, closest_point_on_edge(edge, camera_position)).is_some()
+            traffic_band(
+                camera_position,
+                closest_point_on_edge(edge, camera_position),
+            )
+            .is_some()
         })
         .map(|(id, _)| *id)
         .collect();
@@ -374,7 +387,7 @@ fn vehicle_candidates(
         .min(32);
         for slot in 0..count {
             let progress = (slot as f32 + 0.5) / count as f32;
-            let Some(band) = traffic_band(camera_position, edge.start.lerp(edge.end, progress))
+            let Some(band) = traffic_band(camera_position, vehicle_position(&edge, progress))
             else {
                 continue;
             };
@@ -472,7 +485,7 @@ fn spawn_vehicles(
         let root = commands
             .spawn((
                 TrafficVehicle,
-                Transform::from_translation(edge.start.lerp(edge.end, progress)),
+                Transform::from_translation(vehicle_position(&edge, progress)),
                 Visibility::Inherited,
             ))
             .id();
@@ -590,7 +603,7 @@ fn move_vehicles(
             continue;
         }
         if let Some(edge) = graph.edges.get(&vehicle.edge) {
-            transform.translation = edge.start.lerp(edge.end, vehicle.progress);
+            transform.translation = vehicle_position(edge, vehicle.progress);
             let direction = edge.end - edge.start;
             transform.rotation = Quat::from_rotation_y(direction.x.atan2(direction.z));
         }
@@ -958,6 +971,13 @@ mod tests {
     };
     use lyon::math::point;
 
+    fn snapshot_hash(lines: &[String]) -> u64 {
+        lines.iter().flat_map(|line| line.bytes().chain([b'\n'])).fold(
+            0xcbf2_9ce4_8422_2325_u64,
+            |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3),
+        )
+    }
+
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
         values
             .iter()
@@ -1057,12 +1077,13 @@ mod tests {
             .map(|edge| {
                 format!(
                     "{:?}:{}:{}:{}:{}:{:.2}",
-                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed
+                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z,                     edge.speed
                 )
             })
             .collect();
         edge_summary.sort();
         let edge_count = edge_summary.len();
+        let edge_hash = snapshot_hash(&edge_summary);
         edge_summary.truncate(12);
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -1094,9 +1115,10 @@ mod tests {
         assert!(!vehicles.is_empty(), "fixture must spawn vehicles");
         vehicles.sort();
         let vehicle_count = vehicles.len();
+        let vehicle_hash = snapshot_hash(&vehicles);
         vehicles.truncate(12);
         let actual = format!(
-            "traffic_lines={}\nroad_meshes={road_meshes}\nroad_vertices={road_vertices}\nedges={edge_count}\nvehicles={vehicle_count}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
+            "traffic_lines={}\nroad_meshes={road_meshes}\nroad_vertices={road_vertices}\nedges={edge_count}\nedge_hash={edge_hash:016x}\nvehicles={vehicle_count}\nvehicle_hash={vehicle_hash:016x}\nedge_sample:\n{}\nvehicle_sample:\n{}\n",
             tile.traffic_lines.len(),
             edge_summary.join("\n"),
             vehicles.join("\n")
@@ -1177,6 +1199,32 @@ mod tests {
                 .iter()
                 .all(|(_, progress)| *progress != candidates[1].1)
         );
+    }
+
+    #[test]
+    fn opposite_road_directions_use_different_sides() {
+        let start = Vec3::ZERO;
+        let end = Vec3::Z * 100.0;
+        let a = Node::new(start, 0, TrafficKind::Road);
+        let b = Node::new(end, 0, TrafficKind::Road);
+        let forward = Edge {
+            id: EdgeId(a, b),
+            start,
+            end,
+            speed: 10.0,
+            airport: false,
+        };
+        let reverse = Edge {
+            id: EdgeId(b, a),
+            start: end,
+            end: start,
+            ..forward
+        };
+        let forward_position = vehicle_position(&forward, 0.5);
+        let reverse_position = vehicle_position(&reverse, 0.5);
+        assert!(forward_position.x > 0.0);
+        assert!(reverse_position.x < 0.0);
+        assert!((forward_position.z - reverse_position.z).abs() < 0.001);
     }
 
     #[test]

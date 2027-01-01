@@ -1,0 +1,103 @@
+name: Render scenario video
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        type: string
+        required: true
+      location:
+        type: string
+        required: true
+      night:
+        type: boolean
+        default: false
+      showcase:
+        type: boolean
+        default: false
+      adsb:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-osm-screenshots
+      - name: Restore public map assets
+        uses: actions/cache/restore@v6
+        with:
+          path: .web-asset-cache
+          key: osm-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-
+          restore-keys: |
+            osm-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-
+            adsb-map-v1-${{ hashFiles('crates/bevy-osm/src/cache.rs') }}-
+      - uses: actions/download-artifact@v4
+        if: inputs.adsb
+        with:
+          name: video-adsb-tracks
+          path: ${{ runner.temp }}/tracks
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb ffmpeg
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd_path"
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+      - run: cargo build --bin osm-screenshot
+      - name: Render frames
+        env:
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          LOCATION: ${{ inputs.location }}
+          NIGHT: ${{ inputs.night }}
+          SHOWCASE: ${{ inputs.showcase }}
+          ADSB: ${{ inputs.adsb }}
+        run: |
+          args=(--location "$LOCATION" --settle-seconds 3
+            --output "$RUNNER_TEMP/still.png" --video-frames "$RUNNER_TEMP/frames")
+          if [ "$NIGHT" = true ]; then args+=(--night); fi
+          if [ "$SHOWCASE" = true ]; then args+=(--traffic-showcase); fi
+          if [ "$ADSB" = true ]; then
+            gzip -dc "$RUNNER_TEMP/tracks/$LOCATION.csv.gz" > "$RUNNER_TEMP/tracks.csv"
+            args+=(--adsb-csv "$RUNNER_TEMP/tracks.csv")
+          fi
+          xvfb-run -a target/debug/osm-screenshot "${args[@]}"
+          test "$(find "$RUNNER_TEMP/frames" -name 'frame-*.png' | wc -l)" -eq 900
+      - name: Encode and verify video
+        run: |
+          ffmpeg -v error -framerate 30 -i "$RUNNER_TEMP/frames/frame-%04d.png" \
+            -frames:v 900 -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart \
+            "$RUNNER_TEMP/video.mp4"
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames \
+            -of default=noprint_wrappers=1 "$RUNNER_TEMP/video.mp4" > "$RUNNER_TEMP/video-info"
+          grep -qx 'width=2560' "$RUNNER_TEMP/video-info"
+          grep -qx 'height=1440' "$RUNNER_TEMP/video-info"
+          grep -qx 'r_frame_rate=30/1' "$RUNNER_TEMP/video-info"
+          grep -qx 'nb_frames=900' "$RUNNER_TEMP/video-info"
+          ffmpeg -v error -i "$RUNNER_TEMP/video.mp4" -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.name }}
+          path: ${{ runner.temp }}/video.mp4
+          retention-days: 7
+          if-no-files-found: error

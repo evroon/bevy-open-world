@@ -108,7 +108,9 @@ pub(super) fn capture_frame(
         }
         Phase::Pending if video.requested_at.elapsed() >= SCREENSHOT_TIMEOUT => {
             eprintln!("Timed out waiting for video frame {}", video.frame);
-            options.failed.store(true, std::sync::atomic::Ordering::Relaxed);
+            options
+                .failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             app_exit.write(AppExit::error());
         }
         Phase::Pending => {}
@@ -121,16 +123,25 @@ fn save_frame(
     options: Res<ScreenshotOptions>,
     mut app_exit: MessageWriter<AppExit>,
 ) {
-    let output = video.directory.join(format!("frame-{:04}.png", video.frame));
+    let output = video
+        .directory
+        .join(format!("frame-{:04}.png", video.frame));
     let result = capture
         .image
         .clone()
         .try_into_dynamic()
         .map_err(|error| error.to_string())
-        .and_then(|image| image.to_rgb8().save(&output).map_err(|error| error.to_string()));
+        .and_then(|image| {
+            image
+                .to_rgb8()
+                .save(&output)
+                .map_err(|error| error.to_string())
+        });
     if let Err(error) = result {
         eprintln!("Could not save {}: {error}", output.display());
-        options.failed.store(true, std::sync::atomic::Ordering::Relaxed);
+        options
+            .failed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         app_exit.write(AppExit::error());
         return;
     }

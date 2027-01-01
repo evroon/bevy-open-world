@@ -118,4 +118,4 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - run: cargo test -p bevy-osm --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture
+      - run: cargo test --all-features --workspace --lib parsed_scene_and_spawned_traffic_match_golden -- --nocapture

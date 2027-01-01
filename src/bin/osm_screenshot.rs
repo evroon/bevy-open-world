@@ -221,11 +221,17 @@ fn main() {
             app.add_systems(Startup, spawn_camera)
                 .add_systems(
                     Update,
-                    (focus_traffic_camera, video::pan_camera.after(focus_traffic_camera)),
+                    (
+                        focus_traffic_camera,
+                        video::pan_camera.after(focus_traffic_camera),
+                    ),
                 )
                 .add_systems(
                     Last,
-                    (capture_screenshot, video::capture_frame.after(capture_screenshot)),
+                    (
+                        capture_screenshot,
+                        video::capture_frame.after(capture_screenshot),
+                    ),
                 );
         }
         Scene::Simple => {
@@ -315,10 +321,10 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                 ));
             }
             "--video-frames" => {
-                video_frames = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| "--video-frames requires a directory".to_owned())?,
-                ));
+                video_frames =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        "--video-frames requires a directory".to_owned()
+                    })?));
             }
             "--video-seconds" => {
                 let value = args
@@ -985,6 +991,19 @@ fn capture_screenshot_without_assets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_duration_requires_frames_and_has_a_bounded_range() {
+        assert!(parse_args_from(["--video-seconds", "1"].map(str::to_owned)).is_err());
+        assert!(parse_args_from(["--video-seconds", "0"].map(str::to_owned)).is_err());
+        assert!(parse_args_from(["--video-seconds", "31"].map(str::to_owned)).is_err());
+        assert!(
+            parse_args_from(
+                ["--scene", "simple", "--video-frames", "unused"].map(str::to_owned)
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn london_city_view_has_level_horizon_one_third_from_top() {
