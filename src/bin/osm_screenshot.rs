@@ -65,7 +65,7 @@ struct TrafficCloseup {
     enabled: bool,
     far: bool,
     showcase: bool,
-    focused: bool,
+    focused: Option<Entity>,
 }
 
 #[derive(Resource)]
@@ -106,7 +106,7 @@ fn main() {
         enabled: traffic_closeup,
         far: traffic_far,
         showcase: traffic_showcase,
-        focused: false,
+        focused: None,
     });
     if night {
         app.insert_resource(TrafficLighting::Night);
@@ -479,7 +479,7 @@ fn focus_traffic_camera(
             })
         })
     else {
-        closeup.focused = false;
+        closeup.focused = None;
         time.unpause();
         return;
     };
@@ -497,7 +497,7 @@ fn focus_traffic_camera(
     }
     time.pause();
     *focused = Some(entity);
-    closeup.focused = true;
+    closeup.focused = Some(entity);
 }
 
 fn spawn_camera(
@@ -741,12 +741,10 @@ fn capture_screenshot(
     history: Option<Res<HistoryDisplay>>,
     traffic_info: (
         Res<TrafficCloseup>,
-        Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-        Query<(&GlobalTransform, &Children), With<bevy_osm::traffic::TrafficVehicle>>,
-        Query<(&GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility)>,
+        Query<(), With<bevy_osm::traffic::TrafficVehicle>>,
     ),
 ) {
-    let (closeup, traffic_cameras, traffic, traffic_parts) = traffic_info;
+    let (closeup, traffic) = traffic_info;
     options.elapsed += time.delta();
 
     if options.requested {
@@ -805,7 +803,7 @@ fn capture_screenshot(
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
-        && (!closeup.enabled || closeup.focused)
+        && (!closeup.enabled || closeup.focused.is_some_and(|entity| traffic.contains(entity)))
         && (history.is_some()
             || closeup.far
             || config.location == Location::Europe
@@ -817,25 +815,6 @@ fn capture_screenshot(
     }
 
     if ready && options.settled >= options.settle_time {
-        if closeup.far
-            && let Some((camera, camera_transform)) = traffic_cameras.iter().next()
-            && let Some((transform, children)) = traffic.iter().min_by(|(a, _), (b, _)| {
-                let center = camera.logical_viewport_size().unwrap_or_default() * 0.5;
-                let screen_distance = |transform: &GlobalTransform| {
-                    camera
-                        .world_to_viewport(camera_transform, transform.translation())
-                        .map_or(f32::INFINITY, |point| point.distance_squared(center))
-                };
-                screen_distance(a).total_cmp(&screen_distance(b))
-            })
-        {
-            eprintln!("Focused traffic camera: {camera_transform:?}, vehicle: {transform:?}, viewport: {:?}", camera.world_to_viewport(camera_transform, transform.translation()));
-            for child in children.iter() {
-                if let Ok(part) = traffic_parts.get(child) {
-                    eprintln!("Traffic part: {part:?}");
-                }
-            }
-        }
         eprintln!(
             "Capturing OSM scene with {} building meshes",
             building_meshes.iter().count()
@@ -856,7 +835,7 @@ fn capture_screenshot(
             vector_tasks.iter().count(),
             building_meshes.iter().count(),
             texture_ready,
-            !closeup.enabled || closeup.focused,
+            !closeup.enabled ||             closeup.focused.is_some(),
         );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
