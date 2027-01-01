@@ -115,7 +115,11 @@ fn main() {
             units_per_degree: LAT_LON_TO_METERS_CONVERSION,
             current_time,
             altitude_scale: 0.0,
-            trail_opacity: 0.08,
+            trail_opacity: if location == Location::London {
+                0.003
+            } else {
+                0.02
+            },
             trail_seconds: None,
             bounds,
         })
