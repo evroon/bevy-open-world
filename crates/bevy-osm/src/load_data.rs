@@ -278,7 +278,7 @@ fn overzoom_stroke_width(width: f32, zoom: u8) -> f32 {
 }
 
 fn traffic_road_width(width: f32, chunk: &Chunk) -> f32 {
-    overzoom_stroke_width(width, chunk.z as u8).max(5.5 / chunk.get_size_in_meters().x)
+    overzoom_stroke_width(width, chunk.z as u8).max(5.5 / chunk.get_size_in_meters().min_element())
 }
 
 fn is_underground(tags: &[Tag]) -> bool {
@@ -862,7 +862,7 @@ mod material_tests {
             raster: Handle::default(),
             vector: Handle::default(),
         };
-        let size = chunk.get_size_in_meters().x;
+        let size = chunk.get_size_in_meters().min_element();
         assert!((traffic_road_width(3.0 / 4096.0, &chunk) * size - 5.5).abs() < 0.01);
         assert!(traffic_road_width(1.0, &chunk) > 1.0);
     }
