@@ -1034,24 +1034,42 @@ mod tests {
     }
 
     fn snapshot_meshes<T: Component>(world: &mut World) -> Vec<String> {
-        let mut query = world.query_filtered::<
-            (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility),
-            With<T>,
-        >();
+        let mut query = world
+            .query_filtered::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Visibility), With<T>>();
         let mut rows: Vec<_> = query
             .iter(world)
             .map(|(mesh, material, visibility)| {
-                let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).expect("scene mesh");
-                let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("mesh positions") {
+                let mesh = world
+                    .resource::<Assets<Mesh>>()
+                    .get(&mesh.0)
+                    .expect("scene mesh");
+                let positions = match mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .expect("mesh positions")
+                {
                     bevy::mesh::VertexAttributeValues::Float32x3(positions) => positions,
                     _ => panic!("unexpected mesh positions"),
                 };
-                let color = world.resource::<Assets<StandardMaterial>>()
-                    .get(&material.0).expect("scene material").base_color.to_linear();
-                format!("{visibility:?}:{:.3},{:.3},{:.3},{:.3}:{}", color.red, color.green,
-                    color.blue, color.alpha, positions.iter().map(|position| {
-                        format!("{:.4},{:.2},{:.4}", position[0], position[1], position[2])
-                    }).collect::<Vec<_>>().join(";"))
+                let color = world
+                    .resource::<Assets<StandardMaterial>>()
+                    .get(&material.0)
+                    .expect("scene material")
+                    .base_color
+                    .to_linear();
+                format!(
+                    "{visibility:?}:{:.3},{:.3},{:.3},{:.3}:{}",
+                    color.red,
+                    color.green,
+                    color.blue,
+                    color.alpha,
+                    positions
+                        .iter()
+                        .map(|position| {
+                            format!("{:.4},{:.2},{:.4}", position[0], position[1], position[2])
+                        })
+                        .collect::<Vec<_>>()
+                        .join(";")
+                )
             })
             .collect();
         rows.sort();
@@ -1118,10 +1136,18 @@ mod tests {
         .init_resource::<crate::material::MapMeshHandle>()
         .init_resource::<crate::water::MapWaterMaterial>()
         .init_resource::<crate::config::OSMConfig>()
-        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::ZERO,
+        ))
         .add_plugins(TrafficPlugin)
-        .add_systems(Update, (load_scene_fixture, crate::load_data::handle_vector_tasks));
-        let elevation = app.world_mut().resource_mut::<Assets<Image>>().add(heightmap);
+        .add_systems(
+            Update,
+            (load_scene_fixture, crate::load_data::handle_vector_tasks),
+        );
+        let elevation = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(heightmap);
         let vector = app.world().resource::<AssetServer>().load(fixture_path);
         let chunk = Chunk {
             x: 0,
@@ -1143,18 +1169,24 @@ mod tests {
         loop {
             app.update();
             let world = app.world_mut();
-            if let Some(LoadState::Failed(error)) = world.resource::<AssetServer>().get_load_state(vector_id) {
+            if let Some(LoadState::Failed(error)) =
+                world.resource::<AssetServer>().get_load_state(vector_id)
+            {
                 panic!("could not load fixture: {error}");
             }
             let mut tasks = world.query::<&crate::load_data::ComputeVectorTile>();
             let tasks_finished = tasks.iter(world).next().is_none();
             let mut strokes = world.query_filtered::<Entity, With<crate::load_data::OSMStroke>>();
-            if tasks_finished && strokes.iter(world).next().is_some()
+            if tasks_finished
+                && strokes.iter(world).next().is_some()
                 && !world.resource::<TrafficGraph>().edges.is_empty()
             {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "fixture scene did not become ready");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "fixture scene did not become ready"
+            );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let world = app.world_mut();
@@ -1164,17 +1196,29 @@ mod tests {
         let building_summary = snapshot_meshes::<crate::load_data::OSMBuilding>(world);
         let building_meshes = building_summary.len();
         let building_hash = snapshot_hash(&building_summary);
-        assert!(road_meshes > 0 && building_meshes > 0, "fixture must produce visible scene meshes");
+        assert!(
+            road_meshes > 0 && building_meshes > 0,
+            "fixture must produce visible scene meshes"
+        );
         let graph = world.resource::<TrafficGraph>();
         assert!(!graph.edges.is_empty(), "fixture must generate route edges");
         for kind in [TrafficKind::Road, TrafficKind::Rail, TrafficKind::Ferry] {
-            assert!(graph.edges.keys().any(|id| id.0.kind == kind), "missing {kind:?}");
+            assert!(
+                graph.edges.keys().any(|id| id.0.kind == kind),
+                "missing {kind:?}"
+            );
         }
-        assert!(graph.edges.values().any(|edge| edge.airport), "missing airport service route");
         assert!(
-            graph.edges.values().any(|edge| edge.id.0.kind == TrafficKind::Road
-                && (edge.speed - 80.0 / 3.6).abs() < 0.001
-                && !graph.edges.contains_key(&EdgeId(edge.id.1, edge.id.0))),
+            graph.edges.values().any(|edge| edge.airport),
+            "missing airport service route"
+        );
+        assert!(
+            graph
+                .edges
+                .values()
+                .any(|edge| edge.id.0.kind == TrafficKind::Road
+                    && (edge.speed - 80.0 / 3.6).abs() < 0.001
+                    && !graph.edges.contains_key(&EdgeId(edge.id.1, edge.id.0))),
             "fixture must preserve the one-way speed-limited road"
         );
         let mut edge_summary: Vec<_> = graph
@@ -1183,8 +1227,14 @@ mod tests {
             .map(|edge| {
                 format!(
                     "{:?}:{}:{}:{}:{}:{}:{:.2}:{}",
-                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z,
-                    edge.id.0.layer, edge.speed, edge.airport
+                    edge.id.0.kind,
+                    edge.id.0.x,
+                    edge.id.0.z,
+                    edge.id.1.x,
+                    edge.id.1.z,
+                    edge.id.0.layer,
+                    edge.speed,
+                    edge.airport
                 )
             })
             .collect();
