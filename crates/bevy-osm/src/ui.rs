@@ -85,10 +85,12 @@ fn osm_ui(
         .show_ui(ui, |ui| {
             for source in [
                 Location::Amsterdam,
+                Location::Florence,
                 Location::London,
                 Location::LosAngeles,
                 Location::Monaco,
                 Location::NewYork,
+                Location::RioDeJaneiro,
                 Location::Schiphol,
             ] {
                 ui.selectable_value(&mut selected, source.clone(), source.get_name());

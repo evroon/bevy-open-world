@@ -82,7 +82,7 @@ jobs:
               --location "$location" \
               --adsb-csv "$RUNNER_TEMP/adsb/$location.csv" \
               --output "$RUNNER_TEMP/adsb/$location-adsb.jpg" \
-              --flat-elevation --night --settle-seconds 3
+              --night --settle-seconds 3
             test -s "$RUNNER_TEMP/adsb/$location-adsb.jpg"
           done
 

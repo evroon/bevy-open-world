@@ -41,9 +41,6 @@ pub struct ComputeTransform(pub Task<CommandQueue>);
 #[derive(Component)]
 pub struct ComputeVectorTile(pub Task<CommandQueue>);
 
-#[derive(Resource, Default)]
-pub struct FlatElevation;
-
 #[derive(Component)]
 pub struct OSMStroke;
 
@@ -92,7 +89,6 @@ pub fn insert_chunks_from_quadtree(
     nodes_to_load: Query<(Entity, &QuadTreeNodeComponent), Without<Chunk>>,
     asset_server: Res<AssetServer>,
     config: Res<OSMConfig>,
-    flat_elevation: Option<Res<FlatElevation>>,
 ) {
     nodes_to_load.iter().for_each(|(entity, node)| {
         let zxy = (node.lod + 9, node.x, node.y);
@@ -102,11 +98,7 @@ pub fn insert_chunks_from_quadtree(
             z: z as i8,
             x,
             y,
-            elevation: if flat_elevation.is_some() {
-                asset_server.load("osm/empty-tile.webp")
-            } else {
-                load_elevation_for_chunk(zxy, &asset_server)
-            },
+            elevation: load_elevation_for_chunk(zxy, &asset_server),
             raster: load_raster_tile_for_chunk(zxy, &config, &asset_server),
             vector: load_vector_tile_for_chunk(zxy, &asset_server),
         });

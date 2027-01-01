@@ -16,10 +16,11 @@
 The OSM screenshot renderer waits for map chunks to load, vector tasks to finish, and building
 meshes to spawn before capturing. Regenerate the images with
 `cargo run --bin osm-screenshot -- --location monaco --output .github/screenshots/monaco.jpg`.
-Use `amsterdam`, `schiphol`, `lax`, `manhattan`, or `london-city` for the other views, and add
+Use `amsterdam`, `schiphol`, `lax`, `manhattan`, `london-city`, `rio`, or `florence` for other
+views, and add
 `--night` for nighttime views. Manhattan uses textured daytime buildings; London City Airport uses
-a sunset sky and illuminated airport lights. Add `--flat-elevation` when terrain elevation tiles
-are unavailable. The scheduled/manual workflow regenerates the OSM JPEGs. If they change, it opens
+a sunset sky and illuminated airport lights. Elevation tiles are required; the renderer reports
+asset failures instead of capturing a flat map. The scheduled/manual workflow regenerates the OSM JPEGs. If they change, it opens
 a pull request for `master` or pushes directly to the selected branch otherwise. The screenshot regression test keeps its PNG baseline and uses a
 deterministic local scene, with no OSM or raster-tile requests, and allows up to 2% mean pixel error:
 `cargo test --test screenshot`.
@@ -40,7 +41,7 @@ python3 scripts/filter_adsblol.py 2025-12-30 --center 52.319136 4.750118 \
   --radius-km 40 --output schiphol.csv.gz
 gzip -dc schiphol.csv.gz > schiphol.csv
 cargo run --bin osm-screenshot -- --location schiphol --adsb-csv schiphol.csv \
-  --flat-elevation --night --output schiphol-adsb.jpg
+  --night --output schiphol-adsb.jpg
 ```
 
 The filter accepts repeated `--type` and `--icao` options, and `--source staging` or
@@ -48,7 +49,7 @@ The filter accepts repeated `--type` and `--icao` options, and `--source staging
 matching aircraft, not just points within the radius. The download can exceed 3 GB.
 `bevy_adsb::history::HistoryPlugin` draws trails on local maps; advance `current_time` and set
 `trail_seconds` for fading, or use `None` to retain the complete history as in the screenshots.
-The screenshots use a low constant opacity so overlapping tracks do not obscure the map.
+The screenshots use HDR trail colors with bloom to emphasize overlapping tracks.
 
 This repo contains various crates for open world rendering in Bevy.
 

@@ -90,30 +90,26 @@ jobs:
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
               --output "$output" \
-              --flat-elevation \
               --settle-seconds 3
             test -s "$output"
           done
           xvfb-run -a target/debug/osm-screenshot \
             --location schiphol \
             --output "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg" \
-            --flat-elevation \
             --settle-seconds 3 \
             --night
           test -s "$RUNNER_TEMP/osm-screenshots/schiphol-night.jpg"
           xvfb-run -a target/debug/osm-screenshot \
             --location lax \
             --output "$RUNNER_TEMP/osm-screenshots/lax-night.jpg" \
-            --flat-elevation \
             --settle-seconds 3 \
             --night
           test -s "$RUNNER_TEMP/osm-screenshots/lax-night.jpg"
-          for location in manhattan london-city; do
+          for location in manhattan london-city rio florence; do
             output="$RUNNER_TEMP/osm-screenshots/$location.jpg"
             xvfb-run -a target/debug/osm-screenshot \
               --location "$location" \
               --output "$output" \
-              --flat-elevation \
               --settle-seconds 3
             test -s "$output"
           done
@@ -122,12 +118,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city}.jpg .github/screenshots/
+          cp "$RUNNER_TEMP"/osm-screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence}.jpg .github/screenshots/
           git rm --ignore-unmatch -- .github/screenshots/monaco.png \
             .github/screenshots/amsterdam.png \
             .github/screenshots/schiphol.png \
             .github/screenshots/schiphol-night.png
-          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city}.jpg
+          git add -- .github/screenshots/{monaco,amsterdam,schiphol,schiphol-night,lax-night,manhattan,london-city,rio,florence}.jpg
           if git diff --cached --quiet; then
             echo "OSM screenshots have not changed"
             exit 0

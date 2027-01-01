@@ -6,7 +6,7 @@ use std::{env, path::PathBuf, process, sync::Arc};
 
 use bevy::{
     DefaultPlugins,
-    asset::AssetMetaCheck,
+    asset::{AssetMetaCheck, LoadState},
     camera::{Hdr, ScalingMode},
     core_pipeline::tonemapping::Tonemapping,
     light::{
@@ -30,7 +30,7 @@ use bevy_osm::{
     OSMPlugin, RootTileRadius,
     chunk::{Chunk, LAT_LON_TO_METERS_CONVERSION},
     config::OSMConfig,
-    load_data::{ComputeVectorTile, FlatElevation, OSMBuilding},
+    load_data::{ComputeVectorTile, OSMBuilding},
     location::Location,
     material::MapMaterialHandle,
 };
@@ -49,7 +49,6 @@ struct Options {
     location: Location,
     output: PathBuf,
     settle_time: Duration,
-    flat_elevation: bool,
     night: bool,
     adsb_csv: Option<PathBuf>,
 }
@@ -82,13 +81,15 @@ fn main() {
         location,
         output,
         settle_time,
-        flat_elevation,
         night,
         adsb_csv,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
     app.insert_resource(NightMode(night));
+    if matches!(location, Location::RioDeJaneiro | Location::Florence) {
+        app.insert_resource(RootTileRadius(1));
+    }
     if let Some(path) = adsb_csv {
         let tracks = HistoricalTracks::from_csv(&path).unwrap_or_else(|error| {
             eprintln!("Could not load {}: {error}", path.display());
@@ -165,9 +166,6 @@ fn main() {
 
     match scene {
         Scene::Osm => {
-            if flat_elevation {
-                app.init_resource::<FlatElevation>();
-            }
             app.insert_resource(OSMConfig {
                 textured_buildings: true,
                 textured_surfaces: true,
@@ -198,7 +196,6 @@ fn parse_args() -> Result<Options, String> {
     let mut location_name = "monaco".to_owned();
     let mut output = None;
     let mut settle_seconds = 1.0_f64;
-    let mut flat_elevation = false;
     let mut night = false;
     let mut adsb_csv = None;
     let mut args = env::args().skip(1);
@@ -208,8 +205,8 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "Usage: osm-screenshot [--scene osm|simple] \
-                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london] \
-                     [--output PATH] [--settle-seconds SECONDS] [--flat-elevation] [--night] \
+                     [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence] \
+                     [--output PATH] [--settle-seconds SECONDS] [--night] \
                      [--adsb-csv PATH]"
                 );
                 process::exit(0);
@@ -241,7 +238,6 @@ fn parse_args() -> Result<Options, String> {
                     return Err("--settle-seconds must be between 0 and 60 seconds".into());
                 }
             }
-            "--flat-elevation" => flat_elevation = true,
             "--night" => night = true,
             "--adsb-csv" => {
                 adsb_csv = Some(PathBuf::from(
@@ -269,6 +265,8 @@ fn parse_args() -> Result<Options, String> {
         "manhattan" => Location::NewYork,
         "london-city" => Location::LondonCityAirport,
         "london" => Location::London,
+        "rio" => Location::RioDeJaneiro,
+        "florence" => Location::Florence,
         _ => return Err(format!("Unsupported location: {location_name}")),
     };
     if adsb_csv.is_some()
@@ -302,7 +300,6 @@ fn parse_args() -> Result<Options, String> {
         location,
         output,
         settle_time: Duration::from_secs_f64(settle_seconds),
-        flat_elevation,
         night,
         adsb_csv,
     })
@@ -431,6 +428,19 @@ fn spawn_camera(
             }),
         ),
         Location::LondonCityAirport => london_city_view(),
+        Location::RioDeJaneiro => (
+            Vec3::new(-700.0, 0.0, -800.0),
+            Vec3::new(2_800.0, 3_000.0, 4_000.0),
+            overview(7_500.0),
+        ),
+        Location::Florence => (
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(900.0, 105.0, 1_100.0),
+            Projection::Perspective(PerspectiveProjection {
+                far: 100_000.0,
+                ..default()
+            }),
+        ),
         _ => (
             Vec3::ZERO,
             Vec3::new(0.0, 200.0, 260.0),
@@ -448,7 +458,7 @@ fn spawn_camera(
         projection,
     ));
     let sunset = config.location == Location::LondonCityAirport;
-    let atmosphere = sunset || config.location == Location::NewYork;
+    let atmosphere = sunset || matches!(config.location, Location::NewYork | Location::Florence);
     if night.0 || atmosphere {
         camera.insert((Hdr, Tonemapping::TonyMcMapface, Bloom::NATURAL));
     }
@@ -506,6 +516,7 @@ fn capture_screenshot(
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
     loading_chunks: Query<(), (With<Chunk>, Without<ChunkLoaded>)>,
+    chunks: Query<&Chunk, Without<ChunkLoaded>>,
     loaded_chunks: Query<(), (With<Chunk>, With<ChunkLoaded>)>,
     vector_tasks: Query<(), With<ComputeVectorTile>>,
     pending_chunks: Query<(), (With<QuadTreeNodeComponent>, Without<Chunk>)>,
@@ -521,6 +532,27 @@ fn capture_screenshot(
     if options.requested {
         wait_for_capture(&time, &mut options, &mut app_exit);
         return;
+    }
+
+    for chunk in &chunks {
+        for (kind, state) in [
+            (
+                "elevation",
+                asset_server.get_load_state(chunk.elevation.id()),
+            ),
+            ("raster", asset_server.get_load_state(chunk.raster.id())),
+            ("vector", asset_server.get_load_state(chunk.vector.id())),
+        ] {
+            if let Some(LoadState::Failed(error)) = state {
+                eprintln!(
+                    "Failed to load {kind} for chunk {}/{}/{}: {error}",
+                    chunk.z, chunk.x, chunk.y
+                );
+                options.failed.store(true, Ordering::Relaxed);
+                app_exit.write(AppExit::error());
+                return;
+            }
+        }
     }
 
     let material_ready = |handle: &Handle<StandardMaterial>| {
