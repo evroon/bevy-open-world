@@ -998,10 +998,8 @@ mod tests {
         assert!(parse_args_from(["--video-seconds", "0"].map(str::to_owned)).is_err());
         assert!(parse_args_from(["--video-seconds", "31"].map(str::to_owned)).is_err());
         assert!(
-            parse_args_from(
-                ["--scene", "simple", "--video-frames", "unused"].map(str::to_owned)
-            )
-            .is_err()
+            parse_args_from(["--scene", "simple", "--video-frames", "unused"].map(str::to_owned))
+                .is_err()
         );
     }
 

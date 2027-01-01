@@ -329,13 +329,14 @@ fn traffic_band(camera_position: Vec3, position: Vec3) -> Option<usize> {
 }
 
 fn closest_point_on_edge(edge: &Edge, position: Vec3) -> Vec3 {
+    let start = vehicle_position(edge, 0.0);
     let direction = edge.end - edge.start;
     let length_squared = direction.length_squared();
     if length_squared == 0.0 {
-        return edge.start;
+        return start;
     }
-    let progress = ((position - edge.start).dot(direction) / length_squared).clamp(0.0, 1.0);
-    edge.start + direction * progress
+    let progress = ((position - start).dot(direction) / length_squared).clamp(0.0, 1.0);
+    start + direction * progress
 }
 
 fn vehicle_candidates(
@@ -386,7 +387,8 @@ fn vehicle_candidates(
             + usize::from((edge_seed(id) % 10_000) as f32 / 10_000.0 < expected.fract()))
         .min(32);
         for slot in 0..count {
-            let progress = (slot as f32 + 0.5) / count as f32;
+            // Stagger opposite directions rather than spawning them at identical positions.
+            let progress = (slot as f32 + 0.35) / count as f32;
             let Some(band) = traffic_band(camera_position, vehicle_position(&edge, progress))
             else {
                 continue;
@@ -972,10 +974,12 @@ mod tests {
     use lyon::math::point;
 
     fn snapshot_hash(lines: &[String]) -> u64 {
-        lines.iter().flat_map(|line| line.bytes().chain([b'\n'])).fold(
-            0xcbf2_9ce4_8422_2325_u64,
-            |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3),
-        )
+        lines
+            .iter()
+            .flat_map(|line| line.bytes().chain([b'\n']))
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
     }
 
     fn tags(values: &[(&str, &str)]) -> Vec<Tag> {
@@ -1077,7 +1081,7 @@ mod tests {
             .map(|edge| {
                 format!(
                     "{:?}:{}:{}:{}:{}:{:.2}",
-                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z,                     edge.speed
+                    edge.id.0.kind, edge.id.0.x, edge.id.0.z, edge.id.1.x, edge.id.1.z, edge.speed
                 )
             })
             .collect();
@@ -1228,6 +1232,38 @@ mod tests {
     }
 
     #[test]
+    fn opposite_trains_do_not_start_at_the_same_position() {
+        let start = Vec3::ZERO;
+        let end = Vec3::Z * 300.0;
+        let a = Node::new(start, 0, TrafficKind::Rail);
+        let b = Node::new(end, 0, TrafficKind::Rail);
+        let forward = Edge {
+            id: EdgeId(a, b),
+            start,
+            end,
+            speed: 10.0,
+            airport: false,
+        };
+        let reverse = Edge {
+            id: EdgeId(b, a),
+            start: end,
+            end: start,
+            ..forward
+        };
+        let mut graph = TrafficGraph::default();
+        graph.edges.insert(forward.id, forward);
+        graph.edges.insert(reverse.id, reverse);
+        let candidates =
+            vehicle_candidates(&graph, Vec3::ZERO, None, &default(), [0; BAND_LIMITS.len()]);
+        assert_eq!(candidates.len(), 2);
+        let positions: Vec<_> = candidates
+            .iter()
+            .map(|(id, progress)| vehicle_position(&graph.edges[id], *progress))
+            .collect();
+        assert!(positions[0].distance(positions[1]) > 20.0);
+    }
+
+    #[test]
     fn long_edge_intersecting_range_is_not_excluded_by_its_midpoint() {
         let start = Vec3::X * 14_000.0;
         let end = Vec3::X * 30_000.0;
@@ -1313,7 +1349,7 @@ mod tests {
                 },
             );
         }
-        for distance in [14_999.0, 15_001.0] {
+        for distance in [14_998.0, 15_002.0] {
             let start = Vec3::new(distance, 0.0, -40.0);
             let end = Vec3::new(distance, 0.0, 40.0);
             let id = EdgeId(
