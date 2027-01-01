@@ -1,0 +1,36 @@
+name: Gibraltar car count validation
+
+on:
+  push:
+    branches: [traffic-validation-work]
+    paths: [.github/workflows/gibraltar-count-validation.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  crops:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: traffic-gibraltar
+          run-id: 53177468795
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/input
+      - name: Create enlarged inspection crops
+        run: |
+          mkdir "$RUNNER_TEMP/crops"
+          for x in 0 640 1280 1920; do
+            for y in 720 1080; do
+              ffmpeg -v error -i "$RUNNER_TEMP/input/gibraltar.png" \
+                -vf "crop=640:360:$x:$y,scale=1920:1080:flags=neighbor" \
+                -frames:v 1 "$RUNNER_TEMP/crops/crop-$x-$y.png"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gibraltar-count-crops
+          path: ${{ runner.temp }}/crops/*.png
+          if-no-files-found: error
