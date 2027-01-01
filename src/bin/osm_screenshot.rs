@@ -54,6 +54,7 @@ struct Options {
     adsb_csv: Option<PathBuf>,
     traffic_closeup: bool,
     traffic_far: bool,
+    traffic_showcase: bool,
 }
 
 #[derive(Resource)]
@@ -63,6 +64,8 @@ struct NightMode(bool);
 struct TrafficCloseup {
     enabled: bool,
     far: bool,
+    showcase: bool,
+    focused: bool,
 }
 
 #[derive(Resource)]
@@ -94,6 +97,7 @@ fn main() {
         adsb_csv,
         traffic_closeup,
         traffic_far,
+        traffic_showcase,
     } = options;
     let failed = Arc::new(AtomicBool::new(false));
     let mut app = App::new();
@@ -101,6 +105,8 @@ fn main() {
     app.insert_resource(TrafficCloseup {
         enabled: traffic_closeup,
         far: traffic_far,
+        showcase: traffic_showcase,
+        focused: false,
     });
     if night {
         app.insert_resource(TrafficLighting::Night);
@@ -194,7 +200,7 @@ fn main() {
             app.insert_resource(OSMConfig {
                 textured_buildings: true,
                 textured_surfaces: true,
-                buildings_visible: !traffic_closeup,
+                buildings_visible: !traffic_closeup || traffic_showcase,
                 lights_visible: night || location == Location::LondonCityAirport,
                 location,
                 ui_visible: false,
@@ -231,6 +237,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     let mut adsb_csv = None;
     let mut traffic_closeup = false;
     let mut traffic_far = false;
+    let mut traffic_showcase = false;
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
@@ -240,7 +247,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                     "Usage: osm-screenshot [--scene osm|simple] \
                      [--location monaco|amsterdam|schiphol|lax|manhattan|london-city|london|rio|florence|europe|gibraltar] \
                      [--output PATH] [--settle-seconds SECONDS] [--night] \
-                     [--adsb-csv PATH] [--traffic-closeup|--traffic-closeup-far]"
+                     [--adsb-csv PATH] [--traffic-closeup|--traffic-closeup-far|--traffic-showcase]"
                 );
                 process::exit(0);
             }
@@ -277,6 +284,10 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
                 traffic_closeup = true;
                 traffic_far = true;
             }
+            "--traffic-showcase" => {
+                traffic_closeup = true;
+                traffic_showcase = true;
+            }
             "--adsb-csv" => {
                 adsb_csv = Some(PathBuf::from(
                     args.next()
@@ -297,6 +308,9 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
     }
     if traffic_closeup && !matches!(scene, Scene::Osm) {
         return Err("--traffic-closeup requires an osm scene".into());
+    }
+    if traffic_showcase && traffic_far {
+        return Err("--traffic-showcase cannot be combined with --traffic-closeup-far".into());
     }
     let location = match location_name.as_str() {
         "monaco" => Location::Monaco,
@@ -344,6 +358,7 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<Options, St
         adsb_csv,
         traffic_closeup,
         traffic_far,
+        traffic_showcase,
     })
 }
 
@@ -421,7 +436,7 @@ fn spawn_simple_camera(mut commands: Commands) {
 }
 
 fn focus_traffic_camera(
-    closeup: Res<TrafficCloseup>,
+    mut closeup: ResMut<TrafficCloseup>,
     mut focused: Local<Option<Entity>>,
     vehicles: Query<(Entity, &GlobalTransform), With<bevy_osm::traffic::TrafficVehicle>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
@@ -444,16 +459,22 @@ fn focus_traffic_camera(
                 })
         })
     else {
+        closeup.focused = false;
         return;
     };
     let target = vehicle.translation();
     for mut camera in &mut cameras {
-        *camera =
-            Transform::from_translation(target + vehicle.rotation() * Vec3::new(15.0, 100.0, 75.0))
-                .looking_at(target, Vec3::Y);
+        let offset = if closeup.showcase {
+            Vec3::new(15.0, 120.0, 35.0)
+        } else {
+            Vec3::new(15.0, 100.0, 75.0)
+        };
+        *camera = Transform::from_translation(target + vehicle.rotation() * offset)
+            .looking_at(target, Vec3::Y);
     }
     time.pause();
     *focused = Some(entity);
+    closeup.focused = true;
 }
 
 fn spawn_camera(
@@ -479,7 +500,13 @@ fn spawn_camera(
         (
             Vec3::ZERO,
             Vec3::new(0.0, 100.0, 100.0),
-            overview(if closeup.far { 1_100.0 } else { 40.0 }),
+            overview(if closeup.far {
+                1_100.0
+            } else if closeup.showcase {
+                70.0
+            } else {
+                40.0
+            }),
         )
     } else {
         match config.location {
@@ -689,6 +716,7 @@ fn capture_screenshot(
     materials: Res<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     history: Option<Res<HistoryDisplay>>,
+    closeup: Res<TrafficCloseup>,
 ) {
     options.elapsed += time.delta();
 
@@ -748,6 +776,7 @@ fn capture_screenshot(
         && loading_chunks.is_empty()
         && vector_tasks.is_empty()
         && pending_chunks.is_empty()
+        && (!closeup.enabled || closeup.focused)
         && (history.is_some()
             || config.location == Location::Europe
             || !building_meshes.is_empty());
@@ -770,13 +799,15 @@ fn capture_screenshot(
     } else if options.elapsed >= SCREENSHOT_TIMEOUT {
         eprintln!(
             "Timed out waiting for OpenStreetMap scene: {} loaded chunks, {} loading chunks, \
-             {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}",
+             {} pending chunks, {} vector tasks, {} building meshes, texture ready: {}, \
+             traffic focused: {}",
             loaded_chunks.iter().count(),
             loading_chunks.iter().count(),
             pending_chunks.iter().count(),
             vector_tasks.iter().count(),
             building_meshes.iter().count(),
             texture_ready,
+            !closeup.enabled || closeup.focused,
         );
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
@@ -916,5 +947,13 @@ mod tests {
             parse_args_from(["--scene", "simple", "--traffic-closeup-far"].map(str::to_owned))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn traffic_showcase_requires_osm_and_cannot_use_far_view() {
+        let options = parse_args_from(["--traffic-showcase"].map(str::to_owned)).unwrap();
+        assert!(options.traffic_closeup && options.traffic_showcase);
+        assert!(parse_args_from(["--scene", "simple", "--traffic-showcase"].map(str::to_owned)).is_err());
+        assert!(parse_args_from(["--traffic-showcase", "--traffic-closeup-far"].map(str::to_owned)).is_err());
     }
 }
