@@ -8,8 +8,8 @@ edges=9
 edge_hash=6e69e5faf8f53973
 vehicles=152
 vehicle_hash=283021144806aa92
-visual_hash=50ccd99d764cf8ed
-night_visual_hash=2a5f72cf159d9959
+visual_hash=c3bf6d369043669f
+night_visual_hash=dd551c15b3235fb1
 edge_sample:
 Ferry:-1750:1418:-47:1418:0:6.94:false
 Ferry:-47:1418:-1750:1418:0:6.94:false
