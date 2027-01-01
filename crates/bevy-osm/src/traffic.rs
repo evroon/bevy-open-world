@@ -393,56 +393,47 @@ fn move_vehicles(
     mut vehicles: Query<(Entity, &mut Vehicle, &mut Transform)>,
 ) {
     for (entity, mut vehicle, mut transform) in &mut vehicles {
-        let mut remaining = time.delta_secs() + vehicle.pending_time;
-        let mut valid = true;
-        for _ in 0..32 {
-            let Some(edge) = graph.edges.get(&vehicle.edge) else {
-                valid = false;
-                break;
-            };
-            let length = edge.start.distance(edge.end);
-            let seconds = (1.0 - vehicle.progress) * length / edge.speed;
-            if remaining < seconds {
-                vehicle.progress += remaining * edge.speed / length;
-                remaining = 0.0;
-                break;
-            }
-            remaining -= seconds;
-            let Some(outgoing) = graph.outgoing.get(&edge.id.1) else {
-                valid = false;
-                break;
-            };
-            let reverse = EdgeId(edge.id.1, edge.id.0);
-            let alternatives: Vec<_> = outgoing
-                .iter()
-                .copied()
-                .filter(|id| *id != reverse)
-                .collect();
-            let choices = if alternatives.is_empty() {
-                outgoing.as_slice()
-            } else {
-                alternatives.as_slice()
-            };
-            if choices.is_empty() {
-                valid = false;
-                break;
-            }
-            vehicle.hops += 1;
-            vehicle.edge = choices
-                [(edge_seed(vehicle.edge).wrapping_add(vehicle.hops) as usize) % choices.len()];
-            vehicle.progress = 0.0;
-        }
-        if !valid {
+        if !advance_vehicle(&mut vehicle, &graph, time.delta_secs()) {
             commands.entity(entity).despawn();
             continue;
         }
-        vehicle.pending_time = remaining;
         if let Some(edge) = graph.edges.get(&vehicle.edge) {
             transform.translation = edge.start.lerp(edge.end, vehicle.progress);
             let direction = edge.end - edge.start;
             transform.rotation = Quat::from_rotation_y(direction.x.atan2(direction.z));
         }
     }
+}
+
+fn advance_vehicle(vehicle: &mut Vehicle, graph: &TrafficGraph, delta: f32) -> bool {
+    let mut remaining = delta + vehicle.pending_time;
+    for _ in 0..32 {
+        let Some(edge) = graph.edges.get(&vehicle.edge) else {
+            return false;
+        };
+        let length = edge.start.distance(edge.end);
+        let seconds = (1.0 - vehicle.progress) * length / edge.speed;
+        if remaining < seconds {
+            vehicle.progress += remaining * edge.speed / length;
+            remaining = 0.0;
+            break;
+        }
+        remaining -= seconds;
+        let Some(outgoing) = graph.outgoing.get(&edge.id.1) else {
+            return false;
+        };
+        let reverse = EdgeId(edge.id.1, edge.id.0);
+        let alternatives: Vec<_> = outgoing.iter().copied().filter(|id| *id != reverse).collect();
+        let choices = if alternatives.is_empty() { outgoing.as_slice() } else { alternatives.as_slice() };
+        if choices.is_empty() {
+            return false;
+        }
+        vehicle.hops += 1;
+        vehicle.edge = choices[(edge_seed(vehicle.edge).wrapping_add(vehicle.hops) as usize) % choices.len()];
+        vehicle.progress = 0.0;
+    }
+    vehicle.pending_time = remaining;
+    true
 }
 
 #[allow(clippy::type_complexity)]
@@ -501,13 +492,13 @@ fn update_vehicle_visibility(
                 if *value != new {
                     *value = new;
                 }
-                if lights && !paired {
-                    for entity in &vehicle.visuals[4..] {
-                        if let Ok(mut transform) = light_transforms.get_mut(*entity) {
-                            transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
-                            transform.scale.y = (world_per_pixel * 8.34).max(1.0);
-                        }
-                    }
+            }
+        }
+        if lights && !paired {
+            for entity in &vehicle.visuals[4..] {
+                if let Ok(mut transform) = light_transforms.get_mut(*entity) {
+                    transform.scale.x = vehicle.width.max(world_per_pixel * 5.0);
+                    transform.scale.y = (world_per_pixel * 8.34).max(1.0);
                 }
             }
         }
@@ -818,5 +809,29 @@ mod tests {
         assert!(use_paired_lights(2.0, 0.5));
         assert!(!use_paired_lights(2.0, 1.0));
         assert!(use_paired_lights(8.0, 1.0));
+    }
+
+    #[test]
+    fn movement_follows_directed_edges_and_speed() {
+        let a = Node::new(Vec3::ZERO, 0, TrafficKind::Road);
+        let b = Node::new(Vec3::X * 100.0, 0, TrafficKind::Road);
+        let c = Node::new(Vec3::X * 200.0, 0, TrafficKind::Road);
+        let first = Edge { id: EdgeId(a, b), start: Vec3::ZERO, end: Vec3::X * 100.0, speed: 10.0, airport: false };
+        let second = Edge { id: EdgeId(b, c), start: Vec3::X * 100.0, end: Vec3::X * 200.0, speed: 20.0, airport: false };
+        let tile = TrafficTile(vec![first, second]);
+        let mut graph = TrafficGraph::default();
+        graph.rebuild(std::iter::once(&tile));
+        let mut vehicle = Vehicle {
+            edge: first.id,
+            progress: 0.0,
+            hops: 0,
+            width: 2.0,
+            pending_time: 0.0,
+            visuals: [Entity::PLACEHOLDER; 6],
+        };
+        assert!(advance_vehicle(&mut vehicle, &graph, 12.0));
+        assert_eq!(vehicle.edge, second.id);
+        assert!((vehicle.progress - 0.4).abs() < 0.0001);
+        assert!(!advance_vehicle(&mut vehicle, &graph, 4.0));
     }
 }

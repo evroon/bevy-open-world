@@ -576,10 +576,10 @@ fn gibraltar_view() -> (Vec3, Vec3, Projection) {
         far: 100_000.0,
         ..default()
     };
-    let horizontal = Vec3::new(2_500.0, 0.0, -3_000.0);
+    let horizontal = Vec3::new(-1_100.0, 0.0, -1_600.0);
     let offset = horizontal + Vec3::Y * horizontal.length() * (perspective.fov * 0.5).tan() / 3.0;
     (
-        Vec3::new(0.0, 240.0 - offset.y, 0.0),
+        Vec3::new(0.0, 220.0 - offset.y, 0.0),
         offset,
         Projection::Perspective(perspective),
     )
