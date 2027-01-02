@@ -112,15 +112,11 @@ fn main() {
     let video_requested = video_frames.is_some();
     let mut app = App::new();
     if let Some(directory) = video_frames {
-        let video = video::VideoCapture::new(
-            directory,
-            video_seconds,
-            video_completed.clone(),
-        )
-        .unwrap_or_else(|error| {
-            eprintln!("{error}");
-            process::exit(1);
-        });
+        let video = video::VideoCapture::new(directory, video_seconds, video_completed.clone())
+            .unwrap_or_else(|error| {
+                eprintln!("{error}");
+                process::exit(1);
+            });
         app.insert_resource(video);
     }
     app.insert_resource(NightMode(night));

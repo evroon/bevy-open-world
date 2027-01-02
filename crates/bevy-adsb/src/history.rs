@@ -398,10 +398,7 @@ mod tests {
                 time: 10.0,
                 ..point.clone()
             },
-            TrackPoint {
-                time: 5.0,
-                ..point
-            },
+            TrackPoint { time: 5.0, ..point },
         ]]);
         let display = HistoryDisplay {
             origin: Vec2::ZERO,

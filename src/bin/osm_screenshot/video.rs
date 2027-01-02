@@ -235,7 +235,10 @@ mod tests {
         let mut writer = FrameWriter::new().expect("frame writer starts");
         for frame in 0..3 {
             writer
-                .send(directory.join(format!("frame-{frame}.png")), Image::default())
+                .send(
+                    directory.join(format!("frame-{frame}.png")),
+                    Image::default(),
+                )
                 .expect("frame queued");
         }
         writer.finish().expect("frames saved");
