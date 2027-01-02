@@ -87,7 +87,7 @@ impl HistoricalTracks {
 }
 
 /// Map coordinates use the same degrees-to-world-unit conversion as the OSM map.
-#[derive(Resource)]
+#[derive(Clone, PartialEq, Resource)]
 pub struct HistoryDisplay {
     pub origin: Vec2,
     pub units_per_degree: Vec2,
@@ -111,6 +111,18 @@ impl Plugin for HistoryPlugin {
 
 #[derive(Resource)]
 struct TrailMesh(Handle<Mesh>);
+
+#[derive(Default)]
+struct TrailCache {
+    display: Option<HistoryDisplay>,
+    next_change: f64,
+}
+
+#[derive(Default)]
+struct AircraftCache {
+    time: Option<f64>,
+    indices: Vec<usize>,
+}
 
 fn setup_trails(
     mut commands: Commands,
@@ -147,8 +159,17 @@ fn update_trails(
     display: Res<HistoryDisplay>,
     trail: Res<TrailMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut cache: Local<TrailCache>,
 ) {
     if !tracks.is_changed() && !display.is_changed() {
+        return;
+    }
+
+    if !tracks.is_changed()
+        && let Some(previous) = &cache.display
+        && can_reuse_trails(previous, &display, cache.next_change)
+    {
+        cache.display = Some((*display).clone());
         return;
     }
 
@@ -158,6 +179,26 @@ fn update_trails(
         .expect("historical trail mesh must exist");
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    cache.next_change = next_trail_change(&tracks, display.current_time);
+    cache.display = Some((*display).clone());
+}
+
+fn can_reuse_trails(previous: &HistoryDisplay, display: &HistoryDisplay, next_change: f64) -> bool {
+    let mut previous_settings = previous.clone();
+    previous_settings.current_time = display.current_time;
+    display.trail_seconds.is_none()
+        && display.current_time >= previous.current_time
+        && display.current_time < next_change
+        && previous_settings == *display
+}
+
+fn next_trail_change(tracks: &HistoricalTracks, time: f64) -> f64 {
+    tracks
+        .0
+        .iter()
+        .filter_map(|track| track.iter().skip(1).find(|point| point.time > time))
+        .map(|point| point.time)
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn trail_vertices(
@@ -189,13 +230,23 @@ fn trail_vertices(
     (positions, colors)
 }
 
-fn draw_aircraft(mut gizmos: Gizmos, tracks: Res<HistoricalTracks>, display: Res<HistoryDisplay>) {
-    for track in &tracks.0 {
-        let latest = track
-            .iter()
-            .skip(1)
-            .take_while(|point| point.time <= display.current_time)
-            .last();
+fn draw_aircraft(
+    mut gizmos: Gizmos,
+    tracks: Res<HistoricalTracks>,
+    display: Res<HistoryDisplay>,
+    mut cache: Local<AircraftCache>,
+) {
+    if tracks.is_changed()
+        || cache.time.is_none_or(|time| {
+            display.current_time < time || display.current_time.is_nan() || time.is_nan()
+        })
+        || cache.indices.len() != tracks.0.len()
+    {
+        cache.indices = vec![1; tracks.0.len()];
+    }
+    cache.time = Some(display.current_time);
+    for (track, index) in tracks.0.iter().zip(&mut cache.indices) {
+        let latest = latest_aircraft_point(track, display.current_time, index);
         if let Some(point) = latest
             && display.current_time - point.time < 120.0
         {
@@ -205,6 +256,21 @@ fn draw_aircraft(mut gizmos: Gizmos, tracks: Res<HistoricalTracks>, display: Res
                 gizmos.line(p - Vec3::Z * 100.0, p + Vec3::Z * 100.0, Color::WHITE);
             }
         }
+    }
+}
+
+fn latest_aircraft_point<'a>(
+    track: &'a [TrackPoint],
+    time: f64,
+    index: &mut usize,
+) -> Option<&'a TrackPoint> {
+    while track.get(*index).is_some_and(|point| point.time <= time) {
+        *index += 1;
+    }
+    if *index > 1 {
+        track.get(*index - 1)
+    } else {
+        None
     }
 }
 
@@ -309,5 +375,76 @@ mod tests {
         };
 
         assert!((position(&point, &display).y - 304.8).abs() < 0.001);
+    }
+
+    #[test]
+    fn trail_cache_invalidates_for_time_boundaries_and_display_changes() {
+        let point = TrackPoint {
+            time: 0.0,
+            latitude: 0.0,
+            longitude: 0.0,
+            altitude_ft: 0.0,
+            flags: 0,
+        };
+        let tracks = HistoricalTracks(vec![vec![
+            point.clone(),
+            TrackPoint {
+                time: 10.0,
+                ..point.clone()
+            },
+            TrackPoint {
+                time: 5.0,
+                ..point
+            },
+        ]]);
+        let display = HistoryDisplay {
+            origin: Vec2::ZERO,
+            units_per_degree: Vec2::ONE,
+            current_time: 1.0,
+            altitude_scale: 1.0,
+            trail_opacity: 1.0,
+            trail_seconds: None,
+            bounds: Rect::default(),
+        };
+        let next = next_trail_change(&tracks, display.current_time);
+        assert_eq!(next, 10.0);
+        let mut changed = display.clone();
+        changed.current_time = 9.0;
+        assert!(can_reuse_trails(&display, &changed, next));
+        changed.current_time = 10.0;
+        assert!(!can_reuse_trails(&display, &changed, next));
+        changed.current_time = 0.0;
+        assert!(!can_reuse_trails(&display, &changed, next));
+        changed.current_time = 2.0;
+        changed.bounds = Rect::from_center_size(Vec2::ZERO, Vec2::ONE);
+        assert!(!can_reuse_trails(&display, &changed, next));
+        changed.bounds = display.bounds;
+        changed.trail_seconds = Some(60.0);
+        assert!(!can_reuse_trails(&display, &changed, next));
+    }
+
+    #[test]
+    fn aircraft_cursor_preserves_prefix_behavior_for_unordered_points() {
+        let point = TrackPoint {
+            time: 0.0,
+            latitude: 0.0,
+            longitude: 0.0,
+            altitude_ft: 0.0,
+            flags: 0,
+        };
+        let track = vec![
+            point.clone(),
+            TrackPoint {
+                time: 10.0,
+                ..point.clone()
+            },
+            TrackPoint { time: 5.0, ..point },
+        ];
+        let mut index = 1;
+        assert!(latest_aircraft_point(&track, 9.0, &mut index).is_none());
+        assert_eq!(
+            latest_aircraft_point(&track, 10.0, &mut index).map(|p| p.time),
+            Some(5.0)
+        );
     }
 }
