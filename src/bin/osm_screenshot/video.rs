@@ -11,7 +11,7 @@ use std::{
 
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::view::screenshot::{Capturing, Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use bevy_adsb::history::HistoryDisplay;
@@ -40,6 +40,7 @@ pub(super) struct VideoCapture {
     benchmark_start: Instant,
     benchmark_enqueue: Duration,
     benchmark_updates: u32,
+    disabled_cameras: Vec<Entity>,
 }
 
 impl VideoCapture {
@@ -60,6 +61,7 @@ impl VideoCapture {
             benchmark_start: Instant::now(),
             benchmark_enqueue: Duration::ZERO,
             benchmark_updates: 0,
+            disabled_cameras: Vec::new(),
         })
     }
 
@@ -166,6 +168,8 @@ pub(super) fn capture_frame(
     mut video: Option<ResMut<VideoCapture>>,
     mut time: ResMut<Time<Virtual>>,
     options: Res<ScreenshotOptions>,
+    capturing: Query<(), With<Capturing>>,
+    mut cameras: Query<(Entity, &mut Camera), With<Camera3d>>,
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
 ) {
@@ -173,6 +177,20 @@ pub(super) fn capture_frame(
         return;
     };
     video.benchmark_updates += 1;
+    if video.phase == Phase::Pending && !capturing.is_empty() {
+        for (entity, mut camera) in &mut cameras {
+            if camera.is_active {
+                camera.is_active = false;
+                video.disabled_cameras.push(entity);
+            }
+        }
+    } else {
+        for entity in video.disabled_cameras.drain(..) {
+            if let Ok((_, mut camera)) = cameras.get_mut(entity) {
+                camera.is_active = true;
+            }
+        }
+    }
     match video.phase {
         Phase::Advance => {
             time.unpause();
