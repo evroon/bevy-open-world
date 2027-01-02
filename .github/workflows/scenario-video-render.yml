@@ -72,6 +72,7 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
           LIBGL_ALWAYS_SOFTWARE: "1"
+          LP_NUM_THREADS: "2"
           LOCATION: ${{ inputs.location }}
           NIGHT: ${{ inputs.night }}
           SHOWCASE: ${{ inputs.showcase }}
