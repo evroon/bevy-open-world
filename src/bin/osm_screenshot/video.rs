@@ -31,6 +31,9 @@ pub(super) struct VideoCapture {
     initial_rotation: Option<Quat>,
     requested_at: Instant,
     completed: Arc<AtomicBool>,
+    benchmark_start: Instant,
+    benchmark_save: Duration,
+    benchmark_updates: u32,
 }
 
 impl VideoCapture {
@@ -43,6 +46,9 @@ impl VideoCapture {
             initial_rotation: None,
             requested_at: Instant::now(),
             completed,
+            benchmark_start: Instant::now(),
+            benchmark_save: Duration::ZERO,
+            benchmark_updates: 0,
         }
     }
 
@@ -57,6 +63,7 @@ impl VideoCapture {
         history: Option<&mut HistoryDisplay>,
     ) {
         time.pause();
+        self.benchmark_start = Instant::now();
         *strategy =
             TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / f64::from(FPS)));
         if let Some(history) = history {
@@ -99,6 +106,7 @@ pub(super) fn capture_frame(
     let Some(video) = video.as_deref_mut() else {
         return;
     };
+    video.benchmark_updates += 1;
     match video.phase {
         Phase::Advance => {
             time.unpause();
@@ -130,6 +138,7 @@ fn save_frame(
     let output = video
         .directory
         .join(format!("frame-{:04}.png", video.frame));
+    let started = Instant::now();
     let result = capture
         .image
         .clone()
@@ -141,6 +150,7 @@ fn save_frame(
                 .save(&output)
                 .map_err(|error| error.to_string())
         });
+    video.benchmark_save += started.elapsed();
     if let Err(error) = result {
         eprintln!("Could not save {}: {error}", output.display());
         options.failed.store(true, Ordering::Relaxed);
@@ -148,7 +158,14 @@ fn save_frame(
         return;
     }
     video.frame += 1;
-    if video.frame == video.frame_count {
+    if video.frame == 30 {
+        eprintln!(
+            "BENCHMARK frames={} elapsed={:?} png_save={:?} updates={}",
+            video.frame,
+            video.benchmark_start.elapsed(),
+            video.benchmark_save,
+            video.benchmark_updates
+        );
         video.completed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::Success);
     } else {
