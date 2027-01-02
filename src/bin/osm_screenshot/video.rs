@@ -6,7 +6,12 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::{
+        Render, RenderApp, RenderSystems,
+        camera::{ExtractedCamera, sort_cameras},
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
+        view::screenshot::{Capturing, Screenshot, ScreenshotCaptured},
+    },
     time::TimeUpdateStrategy,
 };
 use bevy_adsb::history::HistoryDisplay;
@@ -14,6 +19,33 @@ use bevy_adsb::history::HistoryDisplay;
 use super::{SCREENSHOT_TIMEOUT, ScreenshotOptions};
 
 const FPS: u32 = 30;
+
+#[derive(Clone, Default, ExtractResource, Resource)]
+pub(super) struct SkipVideoRender(bool);
+
+pub(super) fn configure_render(app: &mut App) {
+    app.init_resource::<SkipVideoRender>()
+        .add_plugins(ExtractResourcePlugin::<SkipVideoRender>::default());
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        skip_video_render
+            .before(sort_cameras)
+            .in_set(RenderSystems::CreateViews),
+    );
+}
+
+fn skip_video_render(
+    mut commands: Commands,
+    skip: Option<Res<SkipVideoRender>>,
+    cameras: Query<Entity, With<ExtractedCamera>>,
+) {
+    if skip.is_some_and(|skip| skip.0) {
+        for entity in &cameras {
+            commands.entity(entity).remove::<ExtractedCamera>();
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     NotStarted,
@@ -31,6 +63,7 @@ pub(super) struct VideoCapture {
     initial_rotation: Option<Quat>,
     requested_at: Instant,
     completed: Arc<AtomicBool>,
+    screenshot: Option<Entity>,
 }
 
 impl VideoCapture {
@@ -43,6 +76,7 @@ impl VideoCapture {
             initial_rotation: None,
             requested_at: Instant::now(),
             completed,
+            screenshot: None,
         }
     }
 
@@ -93,12 +127,25 @@ pub(super) fn capture_frame(
     mut video: Option<ResMut<VideoCapture>>,
     mut time: ResMut<Time<Virtual>>,
     options: Res<ScreenshotOptions>,
+    capturing: Query<(), With<Capturing>>,
+    mut skip_render: Option<ResMut<SkipVideoRender>>,
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
 ) {
     let Some(video) = video.as_deref_mut() else {
         return;
     };
+    let Some(skip_render) = skip_render.as_deref_mut() else {
+        eprintln!("Video render control is not initialized");
+        options.failed.store(true, Ordering::Relaxed);
+        app_exit.write(AppExit::error());
+        return;
+    };
+    let skip = video.phase == Phase::Pending
+        && video.screenshot.is_some_and(|entity| capturing.contains(entity));
+    if skip_render.0 != skip {
+        skip_render.0 = skip;
+    }
     match video.phase {
         Phase::Advance => {
             time.unpause();
@@ -108,9 +155,10 @@ pub(super) fn capture_frame(
             time.pause();
             video.requested_at = Instant::now();
             video.phase = Phase::Pending;
-            commands
+            video.screenshot = Some(commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_frame);
+                .observe(save_frame)
+                .id());
         }
         Phase::Pending if video.requested_at.elapsed() >= SCREENSHOT_TIMEOUT => {
             eprintln!("Timed out waiting for video frame {}", video.frame);
@@ -153,5 +201,46 @@ fn save_frame(
         app_exit.write(AppExit::Success);
     } else {
         video.phase = Phase::Advance;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_render_only_for_the_pending_video_screenshot() {
+        let mut app = App::new();
+        let screenshot = app.world_mut().spawn_empty().id();
+        let unrelated = app.world_mut().spawn(Capturing).id();
+        let mut video = VideoCapture::new(PathBuf::new(), 30, Arc::new(AtomicBool::new(false)));
+        video.phase = Phase::Pending;
+        video.screenshot = Some(screenshot);
+        app.insert_resource(video)
+            .insert_resource(SkipVideoRender::default())
+            .insert_resource(Time::<Virtual>::default())
+            .insert_resource(ScreenshotOptions {
+                output: PathBuf::new(),
+                settle_time: Duration::ZERO,
+                elapsed: Duration::ZERO,
+                settled: Duration::ZERO,
+                since_capture: Duration::ZERO,
+                requested: true,
+                failed: Arc::new(AtomicBool::new(false)),
+            })
+            .add_message::<AppExit>()
+            .add_systems(Update, capture_frame);
+
+        app.update();
+        assert!(!app.world().resource::<SkipVideoRender>().0);
+
+        app.world_mut().entity_mut(screenshot).insert(Capturing);
+        app.update();
+        assert!(app.world().resource::<SkipVideoRender>().0);
+
+        app.world_mut().entity_mut(screenshot).remove::<Capturing>();
+        app.update();
+        assert!(!app.world().resource::<SkipVideoRender>().0);
+        assert!(app.world().get::<Capturing>(unrelated).is_some());
     }
 }

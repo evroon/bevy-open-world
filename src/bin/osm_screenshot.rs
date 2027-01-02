@@ -211,6 +211,10 @@ fn main() {
             }),
     );
 
+    if video_requested {
+        video::configure_render(&mut app);
+    }
+
     match scene {
         Scene::Osm => {
             app.insert_resource(DefaultOpaqueRendererMethod::deferred());
