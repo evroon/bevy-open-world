@@ -124,6 +124,20 @@ struct AircraftCache {
     indices: Vec<usize>,
 }
 
+impl AircraftCache {
+    fn prepare(&mut self, time: f64, track_count: usize, tracks_changed: bool) {
+        if tracks_changed
+            || self
+                .time
+                .is_none_or(|previous| time < previous || time.is_nan() || previous.is_nan())
+            || self.indices.len() != track_count
+        {
+            self.indices = vec![1; track_count];
+        }
+        self.time = Some(time);
+    }
+}
+
 fn setup_trails(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -236,15 +250,7 @@ fn draw_aircraft(
     display: Res<HistoryDisplay>,
     mut cache: Local<AircraftCache>,
 ) {
-    if tracks.is_changed()
-        || cache.time.is_none_or(|time| {
-            display.current_time < time || display.current_time.is_nan() || time.is_nan()
-        })
-        || cache.indices.len() != tracks.0.len()
-    {
-        cache.indices = vec![1; tracks.0.len()];
-    }
-    cache.time = Some(display.current_time);
+    cache.prepare(display.current_time, tracks.0.len(), tracks.is_changed());
     for (track, index) in tracks.0.iter().zip(&mut cache.indices) {
         let latest = latest_aircraft_point(track, display.current_time, index);
         if let Some(point) = latest
@@ -446,5 +452,19 @@ mod tests {
             latest_aircraft_point(&track, 10.0, &mut index).map(|p| p.time),
             Some(5.0)
         );
+    }
+
+    #[test]
+    fn aircraft_cursors_reset_when_time_moves_back_or_tracks_change() {
+        let mut cache = AircraftCache::default();
+        cache.prepare(10.0, 1, false);
+        cache.indices[0] = 4;
+        cache.prepare(11.0, 1, false);
+        assert_eq!(cache.indices, vec![4]);
+        cache.prepare(9.0, 1, false);
+        assert_eq!(cache.indices, vec![1]);
+        cache.indices[0] = 4;
+        cache.prepare(10.0, 1, true);
+        assert_eq!(cache.indices, vec![1]);
     }
 }
