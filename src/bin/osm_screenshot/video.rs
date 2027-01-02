@@ -26,7 +26,7 @@ use super::{SCREENSHOT_TIMEOUT, ScreenshotOptions};
 const FPS: u32 = 30;
 
 #[derive(Clone, Default, ExtractResource, Resource)]
-struct SkipVideoRender(bool);
+pub(super) struct SkipVideoRender(bool);
 
 pub(super) fn configure_render(app: &mut App) {
     app.init_resource::<SkipVideoRender>()
