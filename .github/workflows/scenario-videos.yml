@@ -21,7 +21,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 53204510968 -n video-adsb-tracks -D .scenario-data/adsb
+          if [ ! -f .scenario-data/adsb/schiphol.csv.gz ]; then
+            gh run download 53204510968 -n video-adsb-tracks -D .scenario-data/adsb
+          fi
           gzip -t .scenario-data/adsb/schiphol.csv.gz
       - uses: actions/upload-artifact@v4
         with:
