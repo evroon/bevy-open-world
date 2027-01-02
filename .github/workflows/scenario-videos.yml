@@ -8,40 +8,27 @@ permissions:
   actions: read
 
 jobs:
-  tracks:
+  compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
-        with:
-          path: .scenario-data/adsb
-          key: adsb-tracks-v1-${{ hashFiles('scripts/filter_adsblol.py', '.github/workflows/update-adsb-screenshots.yml') }}
-      - name: Fetch filtered historical tracks
+      - name: Compare baseline and gated videos
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ ! -f .scenario-data/adsb/schiphol.csv.gz ]; then
-            gh run download 53204510968 -n video-adsb-tracks -D .scenario-data/adsb
-          fi
-          gzip -t .scenario-data/adsb/schiphol.csv.gz
+          mkdir -p "$RUNNER_TEMP/base" "$RUNNER_TEMP/gated" "$RUNNER_TEMP/previews"
+          gh run download 53293746171 -n video-schiphol-adsb -D "$RUNNER_TEMP/base"
+          gh run download 53297710509 -n video-schiphol-adsb -D "$RUNNER_TEMP/gated"
+          ffmpeg -i "$RUNNER_TEMP/base/video.mp4" -i "$RUNNER_TEMP/gated/video.mp4" \
+            -lavfi "psnr=stats_file=$RUNNER_TEMP/psnr.log" -f null -
+          cat "$RUNNER_TEMP/psnr.log"
+          for name in base gated; do
+            ffmpeg -v error -i "$RUNNER_TEMP/$name/video.mp4" \
+              -vf "select='eq(n,0)+eq(n,10)+eq(n,20)+eq(n,29)'" \
+              -fps_mode vfr "$RUNNER_TEMP/previews/$name-%02d.jpg"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: video-adsb-tracks
-          path: .scenario-data/adsb/*.csv.gz
-          retention-days: 7
+          name: frame-comparison
+          path: ${{ runner.temp }}/previews/*.jpg
           if-no-files-found: error
-
-  adsb:
-    needs: tracks
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        location: [schiphol]
-    uses: ./.github/workflows/scenario-video-render.yml
-    with:
-      name: ${{ matrix.location }}-adsb
-      location: ${{ matrix.location }}
-      night: false
-      adsb: true
