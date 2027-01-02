@@ -11,7 +11,12 @@ use std::{
 
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::{
+        Render, RenderApp, RenderSystems,
+        camera::{ExtractedCamera, sort_cameras},
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
+        view::screenshot::{Capturing, Screenshot, ScreenshotCaptured},
+    },
     time::TimeUpdateStrategy,
 };
 use bevy_adsb::history::HistoryDisplay;
@@ -19,6 +24,33 @@ use bevy_adsb::history::HistoryDisplay;
 use super::{SCREENSHOT_TIMEOUT, ScreenshotOptions};
 
 const FPS: u32 = 30;
+
+#[derive(Clone, Default, ExtractResource, Resource)]
+struct SkipVideoRender(bool);
+
+pub(super) fn configure_render(app: &mut App) {
+    app.init_resource::<SkipVideoRender>()
+        .add_plugins(ExtractResourcePlugin::<SkipVideoRender>::default());
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        skip_video_render
+            .before(sort_cameras)
+            .in_set(RenderSystems::CreateViews),
+    );
+}
+
+fn skip_video_render(
+    mut commands: Commands,
+    skip: Option<Res<SkipVideoRender>>,
+    cameras: Query<Entity, With<ExtractedCamera>>,
+) {
+    if skip.is_some_and(|skip| skip.0) {
+        for entity in &cameras {
+            commands.entity(entity).remove::<ExtractedCamera>();
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     NotStarted,
@@ -166,6 +198,8 @@ pub(super) fn capture_frame(
     mut video: Option<ResMut<VideoCapture>>,
     mut time: ResMut<Time<Virtual>>,
     options: Res<ScreenshotOptions>,
+    capturing: Query<(), With<Capturing>>,
+    mut skip_render: Option<ResMut<SkipVideoRender>>,
     mut commands: Commands,
     mut app_exit: MessageWriter<AppExit>,
 ) {
@@ -173,6 +207,12 @@ pub(super) fn capture_frame(
         return;
     };
     video.benchmark_updates += 1;
+    if let Some(skip_render) = skip_render.as_deref_mut() {
+        let skip = video.phase == Phase::Pending && !capturing.is_empty();
+        if skip_render.0 != skip {
+            skip_render.0 = skip;
+        }
+    }
     match video.phase {
         Phase::Advance => {
             time.unpause();
