@@ -248,5 +248,10 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<SkipVideoRender>().0);
         assert!(app.world().get::<Capturing>(unrelated).is_some());
+
+        app.world_mut().entity_mut(screenshot).insert(Capturing);
+        app.world_mut().resource_mut::<VideoCapture>().phase = Phase::Advance;
+        app.update();
+        assert!(!app.world().resource::<SkipVideoRender>().0);
     }
 }
