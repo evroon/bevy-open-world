@@ -8,40 +8,61 @@ permissions:
   actions: read
 
 jobs:
-  tracks:
+  benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/cache@v6
         with:
-          path: .scenario-data/adsb
-          key: adsb-tracks-v1-${{ hashFiles('scripts/filter_adsblol.py', '.github/workflows/update-adsb-screenshots.yml') }}
-      - name: Fetch filtered historical tracks
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/release/
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-video-release-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ubuntu-24.04-${{ runner.arch }}-cargo-video-release-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}-
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+          icd_path=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd_path"
+          echo "VK_ICD_FILENAMES=$icd_path" >> "$GITHUB_ENV"
+      - name: Build both renderers
+        run: |
+          git switch --detach e150d8a
+          cargo build --release --bin osm-screenshot
+          cp target/release/osm-screenshot "$RUNNER_TEMP/base"
+          git switch --detach 1d3405e
+          cargo build --release --bin osm-screenshot
+          cp target/release/osm-screenshot "$RUNNER_TEMP/gated"
+      - name: Render matching samples sequentially
         env:
           GH_TOKEN: ${{ github.token }}
+          WGPU_BACKEND: vulkan
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          if [ ! -f .scenario-data/adsb/schiphol.csv.gz ]; then
-            gh run download 53204510968 -n video-adsb-tracks -D .scenario-data/adsb
-          fi
-          gzip -t .scenario-data/adsb/schiphol.csv.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: video-adsb-tracks
-          path: .scenario-data/adsb/*.csv.gz
-          retention-days: 7
-          if-no-files-found: error
-
-  adsb:
-    needs: tracks
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        location: [schiphol]
-    uses: ./.github/workflows/scenario-video-render.yml
-    with:
-      name: ${{ matrix.location }}-adsb
-      location: ${{ matrix.location }}
-      night: false
-      adsb: true
+          gh run download 53204510968 -n video-adsb-tracks -D "$RUNNER_TEMP/tracks"
+          gzip -dc "$RUNNER_TEMP/tracks/schiphol.csv.gz" > "$RUNNER_TEMP/tracks.csv"
+          for renderer in gated base; do
+            mkdir "$RUNNER_TEMP/$renderer-frames"
+            echo "BENCHMARK START $renderer"
+            xvfb-run -a "$RUNNER_TEMP/$renderer" \
+              --location schiphol --settle-seconds 3 \
+              --output "$RUNNER_TEMP/$renderer.png" \
+              --video-frames "$RUNNER_TEMP/$renderer-frames" \
+              --adsb-csv "$RUNNER_TEMP/tracks.csv"
+            test "$(find "$RUNNER_TEMP/$renderer-frames" -name 'frame-*.png' | wc -l)" -eq 30
+            echo "BENCHMARK END $renderer"
+          done
