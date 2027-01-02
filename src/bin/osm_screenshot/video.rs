@@ -63,59 +63,6 @@ impl VideoCapture {
         })
     }
 
-    struct FrameWriter {
-        sender: Option<mpsc::SyncSender<(PathBuf, Image)>>,
-        worker: Option<JoinHandle<Result<(), String>>>,
-    }
-
-    impl FrameWriter {
-        fn new() -> Result<Self, String> {
-            let (sender, receiver) = mpsc::sync_channel::<(PathBuf, Image)>(2);
-            let worker = thread::Builder::new()
-                .name("video-frame-writer".to_owned())
-                .spawn(move || {
-                    for (output, image) in receiver {
-                        image
-                            .try_into_dynamic()
-                            .map_err(|error| error.to_string())
-                            .and_then(|image| {
-                                image
-                                    .to_rgb8()
-                                    .save(&output)
-                                    .map_err(|error| error.to_string())
-                            })
-                            .map_err(|error| format!("Could not save {}: {error}", output.display()))?;
-                    }
-                    Ok(())
-                })
-                .map_err(|error| format!("Could not start video frame writer: {error}"))?;
-            Ok(Self {
-                sender: Some(sender),
-                worker: Some(worker),
-            })
-        }
-
-        fn send(&mut self, output: PathBuf, image: Image) -> Result<(), String> {
-            let sender = self
-                .sender
-                .as_ref()
-                .ok_or_else(|| "Video frame writer is closed".to_owned())?;
-            if sender.send((output, image)).is_err() {
-                return self.finish().and(Err("Video frame writer stopped unexpectedly".to_owned()));
-            }
-            Ok(())
-        }
-
-        fn finish(&mut self) -> Result<(), String> {
-            self.sender.take();
-            self.worker
-                .take()
-                .ok_or_else(|| "Video frame writer is closed".to_owned())?
-                .join()
-                .map_err(|_| "Video frame writer panicked".to_owned())?
-        }
-    }
-
     pub(super) fn started(&self) -> bool {
         self.phase != Phase::NotStarted
     }
@@ -136,6 +83,61 @@ impl VideoCapture {
                 Rect::from_center_size(history.bounds.center(), history.bounds.size() * 1.5);
         }
         self.phase = Phase::Advance;
+    }
+}
+
+struct FrameWriter {
+    sender: Option<mpsc::SyncSender<(PathBuf, Image)>>,
+    worker: Option<JoinHandle<Result<(), String>>>,
+}
+
+impl FrameWriter {
+    fn new() -> Result<Self, String> {
+        let (sender, receiver) = mpsc::sync_channel::<(PathBuf, Image)>(2);
+        let worker = thread::Builder::new()
+            .name("video-frame-writer".to_owned())
+            .spawn(move || {
+                for (output, image) in receiver {
+                    image
+                        .try_into_dynamic()
+                        .map_err(|error| error.to_string())
+                        .and_then(|image| {
+                            image
+                                .to_rgb8()
+                                .save(&output)
+                                .map_err(|error| error.to_string())
+                        })
+                        .map_err(|error| format!("Could not save {}: {error}", output.display()))?;
+                }
+                Ok(())
+            })
+            .map_err(|error| format!("Could not start video frame writer: {error}"))?;
+        Ok(Self {
+            sender: Some(sender),
+            worker: Some(worker),
+        })
+    }
+
+    fn send(&mut self, output: PathBuf, image: Image) -> Result<(), String> {
+        let sender = self
+            .sender
+            .as_ref()
+            .ok_or_else(|| "Video frame writer is closed".to_owned())?;
+        if sender.send((output, image)).is_err() {
+            return self
+                .finish()
+                .and(Err("Video frame writer stopped unexpectedly".to_owned()));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.sender.take();
+        self.worker
+            .take()
+            .ok_or_else(|| "Video frame writer is closed".to_owned())?
+            .join()
+            .map_err(|_| "Video frame writer panicked".to_owned())?
     }
 }
 
