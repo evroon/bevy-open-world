@@ -59,7 +59,10 @@ pub fn get_camera_bundle_for_open_world() -> impl Bundle {
         VolumetricFog::default(),
         Msaa::Off,
         TemporalAntiAliasing::default(),
-        ScreenSpaceReflections::default(),
+        ScreenSpaceReflections {
+            min_perceptual_roughness: 0.0..0.05,
+            ..default()
+        },
         DistanceFog {
             color: Color::srgba(0.35, 0.48, 0.5, 1.0),
             directional_light_color: Color::NONE,

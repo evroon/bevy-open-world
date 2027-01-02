@@ -9,7 +9,7 @@ use bevy::math::ops::{atan, powf, sinh};
 use bevy::prelude::*;
 use bevy_terrain::quadtree::QuadTreeNode;
 
-use crate::{assets::mvt::MVTAsset, location::Location};
+use crate::{assets::mvt::MVTAsset, cache::MAX_ELEVATION_TILE_ZOOM, location::Location};
 
 // Assume at equator (110 km = 1 degree of longitude)
 pub const LAT_LON_TO_METERS_CONVERSION: Vec2 = Vec2::splat(1.1e5);
@@ -23,6 +23,7 @@ pub struct Chunk {
     pub x: i32,
     pub y: i32,
     pub z: i8,
+    pub elevation_zoom: u8,
     pub elevation: Handle<Image>,
     pub raster: Handle<Image>,
     pub vector: Handle<MVTAsset>,
@@ -51,6 +52,7 @@ impl Chunk {
             x: self.x / 2,
             y: self.y / 2,
             z: self.z - 1,
+            elevation_zoom: ((self.z - 1) as u8).min(MAX_ELEVATION_TILE_ZOOM),
             elevation: Handle::default(),
             raster: Handle::default(),
             vector: Handle::default(),
@@ -96,10 +98,14 @@ impl Chunk {
 }
 
 pub fn get_root_chunk_for_location(location: &Location) -> QuadTreeNode {
+    get_root_chunk_for_location_at_zoom(location, 9)
+}
+
+pub fn get_root_chunk_for_location_at_zoom(location: &Location, zoom: i8) -> QuadTreeNode {
     let origin = location.get_world_center();
-    let chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, 9);
+    let chunk = get_chunk_for_coord(origin.x as f64, origin.y as f64, zoom);
     let area_meters = chunk.get_area_in_meters(location.get_world_center());
-    QuadTreeNode::new(Vec2::ZERO, area_meters.size(), chunk.x, chunk.y)
+    QuadTreeNode::new(area_meters.center(), area_meters.size(), chunk.x, chunk.y)
 }
 
 pub fn get_chunk_for_coord(lat_deg: f64, lon_deg: f64, zoom: i8) -> Chunk {
@@ -114,6 +120,7 @@ pub fn get_chunk_for_coord(lat_deg: f64, lon_deg: f64, zoom: i8) -> Chunk {
         x: x_tile,
         y: y_tile,
         z: zoom,
+        elevation_zoom: (zoom as u8).min(MAX_ELEVATION_TILE_ZOOM),
         elevation: Handle::default(),
         raster: Handle::default(),
         vector: Handle::default(),
@@ -169,6 +176,7 @@ mod tests {
                 x: 140178,
                 y: 97411,
                 z: 18,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),
@@ -202,6 +210,28 @@ mod tests {
     }
 
     #[test]
+    fn root_quadtree_is_centered_on_each_location() {
+        let amsterdam = get_root_chunk_for_location(&Location::Amsterdam);
+        let schiphol = get_root_chunk_for_location(&Location::Schiphol);
+
+        assert!(amsterdam.rect.contains(Vec2::ZERO));
+        assert!(schiphol.rect.contains(Vec2::ZERO));
+        assert_ne!(amsterdam.rect.center(), schiphol.rect.center());
+    }
+
+    #[test]
+    fn continental_roots_use_geographic_tile_boundaries() {
+        let location = Location::Europe;
+        let root = get_root_chunk_for_location_at_zoom(&location, 4);
+        assert_eq!((root.x, root.y), (8, 5));
+        assert!(root.rect.contains(Vec2::ZERO));
+        let mut north = get_chunk_for_coord(52.0, 19.0, 4);
+        north.y -= 1;
+        let north = north.get_area_in_meters(location.get_world_center());
+        assert!((north.max.y - root.rect.min.y).abs() < 4.0);
+    }
+
+    #[test]
     fn test_get_parent() {
         let parent = get_chunk_with_coordinates().0.get_parent();
         assert_eq!(
@@ -210,6 +240,7 @@ mod tests {
                 x: 70089,
                 y: 48705,
                 z: 17,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),
@@ -231,6 +262,7 @@ mod tests {
                 x: 4380,
                 y: 3044,
                 z: 13,
+                elevation_zoom: 12,
                 elevation: Handle::default(),
                 raster: Handle::default(),
                 vector: Handle::default(),

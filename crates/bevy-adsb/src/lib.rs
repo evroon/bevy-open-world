@@ -1,5 +1,6 @@
 pub mod clickhouse;
 pub mod config;
+pub mod history;
 pub mod math;
 pub mod state;
 pub mod task_pool;

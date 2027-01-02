@@ -19,8 +19,18 @@ pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, Water>>::default())
-            .add_systems(Startup, spawn_water);
+        if !app.is_plugin_added::<WaterMaterialPlugin>() {
+            app.add_plugins(WaterMaterialPlugin);
+        }
+        app.add_systems(Startup, spawn_water);
+    }
+}
+
+pub struct WaterMaterialPlugin;
+
+impl Plugin for WaterMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, Water>>::default());
     }
 }
 pub struct TerrainPlugin;

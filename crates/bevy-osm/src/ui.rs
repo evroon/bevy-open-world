@@ -85,9 +85,14 @@ fn osm_ui(
         .show_ui(ui, |ui| {
             for source in [
                 Location::Amsterdam,
+                Location::Florence,
+                Location::Gibraltar,
                 Location::London,
+                Location::LosAngeles,
                 Location::Monaco,
                 Location::NewYork,
+                Location::RioDeJaneiro,
+                Location::Schiphol,
             ] {
                 ui.selectable_value(&mut selected, source.clone(), source.get_name());
             }
@@ -128,6 +133,17 @@ fn osm_ui(
             quadtree.root.destruct(&entity, commands);
         }
         ensure_session_is_valid(&config.raster_tile_source);
+    }
+
+    let mut vector_ground = config.vector_ground;
+    ui.add(Label::new("Vector ground"));
+    ui.checkbox(&mut vector_ground, "Visible");
+    ui.end_row();
+    if vector_ground != config.vector_ground {
+        config.vector_ground = vector_ground;
+        for (entity, mut quadtree) in quadtrees.iter_mut() {
+            quadtree.root.destruct(&entity, commands);
+        }
     }
 
     ui.add(Label::new("Lights"));

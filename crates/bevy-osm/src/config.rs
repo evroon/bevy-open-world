@@ -48,9 +48,12 @@ pub struct OSMConfig {
     pub location: Location,
     pub ui_visible: bool,
     pub raster_tile_source: RasterTileSource,
+    pub vector_ground: bool,
     pub lights_visible: bool,
     pub buildings_visible: bool,
     pub strokes_visible: bool,
+    pub textured_buildings: bool,
+    pub textured_surfaces: bool,
 }
 
 impl Default for OSMConfig {
@@ -59,9 +62,12 @@ impl Default for OSMConfig {
             location: Location::Monaco,
             ui_visible: true,
             raster_tile_source: RasterTileSource::OSMDefault,
+            vector_ground: true,
             lights_visible: true,
             buildings_visible: true,
             strokes_visible: true,
+            textured_buildings: false,
+            textured_surfaces: false,
         }
     }
 }
