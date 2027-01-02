@@ -2,7 +2,12 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    thread::{self, JoinHandle},
+    time::Instant,
+};
 
 use bevy::{
     prelude::*,
@@ -31,11 +36,16 @@ pub(super) struct VideoCapture {
     initial_rotation: Option<Quat>,
     requested_at: Instant,
     completed: Arc<AtomicBool>,
+    writer: FrameWriter,
 }
 
 impl VideoCapture {
-    pub(super) fn new(directory: PathBuf, seconds: u32, completed: Arc<AtomicBool>) -> Self {
-        Self {
+    pub(super) fn new(
+        directory: PathBuf,
+        seconds: u32,
+        completed: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        Ok(Self {
             directory,
             frame: 0,
             frame_count: FPS * seconds,
@@ -43,6 +53,60 @@ impl VideoCapture {
             initial_rotation: None,
             requested_at: Instant::now(),
             completed,
+            writer: FrameWriter::new()?,
+        })
+    }
+
+    struct FrameWriter {
+        sender: Option<mpsc::SyncSender<(PathBuf, Image)>>,
+        worker: Option<JoinHandle<Result<(), String>>>,
+    }
+
+    impl FrameWriter {
+        fn new() -> Result<Self, String> {
+            let (sender, receiver) = mpsc::sync_channel::<(PathBuf, Image)>(2);
+            let worker = thread::Builder::new()
+                .name("video-frame-writer".to_owned())
+                .spawn(move || {
+                    for (output, image) in receiver {
+                        image
+                            .try_into_dynamic()
+                            .map_err(|error| error.to_string())
+                            .and_then(|image| {
+                                image
+                                    .to_rgb8()
+                                    .save(&output)
+                                    .map_err(|error| error.to_string())
+                            })
+                            .map_err(|error| format!("Could not save {}: {error}", output.display()))?;
+                    }
+                    Ok(())
+                })
+                .map_err(|error| format!("Could not start video frame writer: {error}"))?;
+            Ok(Self {
+                sender: Some(sender),
+                worker: Some(worker),
+            })
+        }
+
+        fn send(&mut self, output: PathBuf, image: Image) -> Result<(), String> {
+            let sender = self
+                .sender
+                .as_ref()
+                .ok_or_else(|| "Video frame writer is closed".to_owned())?;
+            if sender.send((output, image)).is_err() {
+                return self.finish().and(Err("Video frame writer stopped unexpectedly".to_owned()));
+            }
+            Ok(())
+        }
+
+        fn finish(&mut self) -> Result<(), String> {
+            self.sender.take();
+            self.worker
+                .take()
+                .ok_or_else(|| "Video frame writer is closed".to_owned())?
+                .join()
+                .map_err(|_| "Video frame writer panicked".to_owned())?
         }
     }
 
@@ -130,28 +194,38 @@ fn save_frame(
     let output = video
         .directory
         .join(format!("frame-{:04}.png", video.frame));
-    let result = capture
-        .image
-        .clone()
-        .try_into_dynamic()
-        .map_err(|error| error.to_string())
-        .and_then(|image| {
-            image
-                .to_rgb8()
-                .save(&output)
-                .map_err(|error| error.to_string())
-        });
-    if let Err(error) = result {
-        eprintln!("Could not save {}: {error}", output.display());
+    if let Err(error) = video.writer.send(output, capture.image.clone()) {
+        eprintln!("{error}");
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
         return;
     }
     video.frame += 1;
     if video.frame == video.frame_count {
+        if let Err(error) = video.writer.finish() {
+            eprintln!("{error}");
+            options.failed.store(true, Ordering::Relaxed);
+            app_exit.write(AppExit::error());
+            return;
+        }
         video.completed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::Success);
     } else {
         video.phase = Phase::Advance;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_writer_reports_errors_before_finishing() {
+        let mut writer = FrameWriter::new().expect("frame writer starts");
+        let output = std::env::temp_dir()
+            .join(format!("missing-video-frame-parent-{}", std::process::id()))
+            .join("frame.png");
+        writer.send(output, Image::default()).expect("frame queued");
+        assert!(writer.finish().is_err());
     }
 }
