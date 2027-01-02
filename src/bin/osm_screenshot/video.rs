@@ -40,6 +40,7 @@ fn skip_video_render(
     cameras: Query<Entity, With<ExtractedCamera>>,
 ) {
     if skip.is_some_and(|skip| skip.0) {
+        // Keep submitting render work so the screenshot readback can complete.
         for entity in &cameras {
             commands.entity(entity).remove::<ExtractedCamera>();
         }
@@ -141,8 +142,11 @@ pub(super) fn capture_frame(
         app_exit.write(AppExit::error());
         return;
     };
+    // Capturing is inserted after the screenshot has been extracted for rendering.
     let skip = video.phase == Phase::Pending
-        && video.screenshot.is_some_and(|entity| capturing.contains(entity));
+        && video
+            .screenshot
+            .is_some_and(|entity| capturing.contains(entity));
     if skip_render.0 != skip {
         skip_render.0 = skip;
     }
@@ -155,10 +159,12 @@ pub(super) fn capture_frame(
             time.pause();
             video.requested_at = Instant::now();
             video.phase = Phase::Pending;
-            video.screenshot = Some(commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_frame)
-                .id());
+            video.screenshot = Some(
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_frame)
+                    .id(),
+            );
         }
         Phase::Pending if video.requested_at.elapsed() >= SCREENSHOT_TIMEOUT => {
             eprintln!("Timed out waiting for video frame {}", video.frame);
