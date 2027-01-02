@@ -220,6 +220,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn frame_writer_finishes_all_queued_frames() {
+        let directory = std::env::temp_dir().join(format!(
+            "video-frame-writer-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&directory).expect("create frame directory");
+        let mut writer = FrameWriter::new().expect("frame writer starts");
+        for frame in 0..3 {
+            writer
+                .send(directory.join(format!("frame-{frame}.png")), Image::default())
+                .expect("frame queued");
+        }
+        writer.finish().expect("frames saved");
+        for frame in 0..3 {
+            let path = directory.join(format!("frame-{frame}.png"));
+            let bytes = std::fs::read(&path).expect("frame exists");
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            std::fs::remove_file(path).expect("remove frame");
+        }
+        std::fs::remove_dir(directory).expect("remove frame directory");
+    }
+
+    #[test]
     fn frame_writer_reports_errors_before_finishing() {
         let mut writer = FrameWriter::new().expect("frame writer starts");
         let output = std::env::temp_dir()
