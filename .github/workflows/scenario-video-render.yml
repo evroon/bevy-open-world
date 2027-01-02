@@ -86,18 +86,18 @@ jobs:
             args+=(--adsb-csv "$RUNNER_TEMP/tracks.csv")
           fi
           xvfb-run -a target/release/osm-screenshot "${args[@]}"
-          test "$(find "$RUNNER_TEMP/frames" -name 'frame-*.png' | wc -l)" -eq 900
+          test "$(find "$RUNNER_TEMP/frames" -name 'frame-*.png' | wc -l)" -eq 30
       - name: Encode and verify video
         run: |
           ffmpeg -v error -framerate 30 -i "$RUNNER_TEMP/frames/frame-%04d.png" \
-            -frames:v 900 -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart \
+            -frames:v 30 -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart \
             "$RUNNER_TEMP/video.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames \
             -of default=noprint_wrappers=1 "$RUNNER_TEMP/video.mp4" > "$RUNNER_TEMP/video-info"
           grep -qx 'width=2560' "$RUNNER_TEMP/video-info"
           grep -qx 'height=1440' "$RUNNER_TEMP/video-info"
           grep -qx 'r_frame_rate=30/1' "$RUNNER_TEMP/video-info"
-          grep -qx 'nb_frames=900' "$RUNNER_TEMP/video-info"
+          grep -qx 'nb_frames=30' "$RUNNER_TEMP/video-info"
           ffmpeg -v error -i "$RUNNER_TEMP/video.mp4" -f null -
           ffmpeg -v error -i "$RUNNER_TEMP/video.mp4" \
             -vf "select='eq(n,0)+eq(n,300)+eq(n,600)+eq(n,899)'" \

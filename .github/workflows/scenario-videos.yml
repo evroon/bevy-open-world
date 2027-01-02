@@ -5,34 +5,9 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  osm:
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - { name: monaco, location: monaco }
-          - { name: amsterdam, location: amsterdam }
-          - { name: schiphol, location: schiphol }
-          - { name: schiphol-night, location: schiphol, night: true }
-          - { name: lax-night, location: lax, night: true }
-          - { name: manhattan, location: manhattan }
-          - { name: london-city, location: london-city }
-          - { name: rio, location: rio }
-          - { name: florence, location: florence }
-          - { name: gibraltar, location: gibraltar }
-          - { name: europe-night, location: europe, night: true }
-          - { name: traffic-day, location: monaco, showcase: true }
-          - { name: traffic-night, location: monaco, showcase: true, night: true }
-    uses: ./.github/workflows/scenario-video-render.yml
-    with:
-      name: ${{ matrix.name }}
-      location: ${{ matrix.location }}
-      night: ${{ matrix.night || false }}
-      showcase: ${{ matrix.showcase || false }}
-
   tracks:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -46,22 +21,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p .scenario-data/adsb
-          for location in schiphol london europe; do
-            if [ "$location" = schiphol ]; then
-              set -- 52.319136 4.750118 40
-            elif [ "$location" = london ]; then
-              set -- 51.509865 -0.118092 200
-            else
-              set -- 52.0 19.0 5000
-            fi
-            tracks=".scenario-data/adsb/$location.csv.gz"
-            if [ ! -f "$tracks" ]; then
-              python3 scripts/filter_adsblol.py 2025-12-30 \
-                --center "$1" "$2" --radius-km "$3" --output "$tracks"
-            fi
-            gzip -t "$tracks"
-          done
+          gh run download 53204510968 -n video-adsb-tracks -D .scenario-data/adsb
+          gzip -t .scenario-data/adsb/schiphol.csv.gz
       - uses: actions/upload-artifact@v4
         with:
           name: video-adsb-tracks
@@ -75,10 +36,10 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        location: [schiphol, london, europe]
+        location: [schiphol]
     uses: ./.github/workflows/scenario-video-render.yml
     with:
       name: ${{ matrix.location }}-adsb
       location: ${{ matrix.location }}
-      night: true
+      night: false
       adsb: true

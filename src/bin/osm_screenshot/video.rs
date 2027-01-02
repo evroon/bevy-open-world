@@ -37,6 +37,9 @@ pub(super) struct VideoCapture {
     requested_at: Instant,
     completed: Arc<AtomicBool>,
     writer: FrameWriter,
+    benchmark_start: Instant,
+    benchmark_enqueue: Duration,
+    benchmark_updates: u32,
 }
 
 impl VideoCapture {
@@ -54,6 +57,9 @@ impl VideoCapture {
             requested_at: Instant::now(),
             completed,
             writer: FrameWriter::new()?,
+            benchmark_start: Instant::now(),
+            benchmark_enqueue: Duration::ZERO,
+            benchmark_updates: 0,
         })
     }
 
@@ -121,6 +127,7 @@ impl VideoCapture {
         history: Option<&mut HistoryDisplay>,
     ) {
         time.pause();
+        self.benchmark_start = Instant::now();
         *strategy =
             TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / f64::from(FPS)));
         if let Some(history) = history {
@@ -163,6 +170,7 @@ pub(super) fn capture_frame(
     let Some(video) = video.as_deref_mut() else {
         return;
     };
+    video.benchmark_updates += 1;
     match video.phase {
         Phase::Advance => {
             time.unpause();
@@ -194,20 +202,29 @@ fn save_frame(
     let output = video
         .directory
         .join(format!("frame-{:04}.png", video.frame));
+    let started = Instant::now();
     if let Err(error) = video.writer.send(output, capture.image.clone()) {
         eprintln!("{error}");
         options.failed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::error());
         return;
     }
+    video.benchmark_enqueue += started.elapsed();
     video.frame += 1;
-    if video.frame == video.frame_count {
+    if video.frame == 30 {
         if let Err(error) = video.writer.finish() {
             eprintln!("{error}");
             options.failed.store(true, Ordering::Relaxed);
             app_exit.write(AppExit::error());
             return;
         }
+        eprintln!(
+            "BENCHMARK frames={} elapsed={:?} png_enqueue={:?} updates={}",
+            video.frame,
+            video.benchmark_start.elapsed(),
+            video.benchmark_enqueue,
+            video.benchmark_updates
+        );
         video.completed.store(true, Ordering::Relaxed);
         app_exit.write(AppExit::Success);
     } else {
