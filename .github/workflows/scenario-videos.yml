@@ -19,7 +19,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/base" "$RUNNER_TEMP/gated" "$RUNNER_TEMP/previews"
           gh run download 53293746171 -n video-schiphol-adsb -D "$RUNNER_TEMP/base"
-          gh run download 53297710509 -n video-schiphol-adsb -D "$RUNNER_TEMP/gated"
+          gh run download 53295057201 -n video-schiphol-adsb -D "$RUNNER_TEMP/gated"
           ffmpeg -i "$RUNNER_TEMP/base/video.mp4" -i "$RUNNER_TEMP/gated/video.mp4" \
             -lavfi "psnr=stats_file=$RUNNER_TEMP/psnr.log" -f null -
           cat "$RUNNER_TEMP/psnr.log"
